@@ -37,10 +37,12 @@
 -- functions (docs/upgrading.md). tasks-feed degrades to a body-hash ETag while the
 -- function is missing; detect-contradictions reports an error per candidate.
 --
--- Rollback:
---   DROP FUNCTION public.tasks_feed_fingerprint();
---   DROP FUNCTION public.match_thoughts_for_thought(uuid, int);
---   (then run detect-contradictions from before this migration; the new one needs it)
+-- Rollback, in this order:
+--   1. Redeploy detect-contradictions from before this migration FIRST: the new one
+--      calls match_thoughts_for_thought and fails per candidate without it.
+--   2. DROP FUNCTION public.tasks_feed_fingerprint();
+--      DROP FUNCTION public.match_thoughts_for_thought(uuid, int);
+--   tasks-feed needs no redeploy: it falls back to a body-hash ETag.
 
 CREATE OR REPLACE FUNCTION public.tasks_feed_fingerprint()
 RETURNS text

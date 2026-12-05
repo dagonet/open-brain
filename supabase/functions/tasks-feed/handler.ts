@@ -14,7 +14,7 @@
 // a JWT whose signature the gateway is expected to have verified, and with
 // verify_jwt = false nobody verifies it, so a forged claim would pass.
 //
-// Order of checks (every response is application/json):
+// Order of checks (every response with a body is application/json; the 304 has none):
 //   1. TASKS_FEED_TOKEN missing, empty or shorter than 32 characters -> 500, before
 //      anything else (fail closed: an empty secret must never be compared, or an
 //      empty bearer would match it, and a short one is too easy to guess). Nothing
@@ -33,9 +33,10 @@
 // X-Truncated). The tag is the public.tasks_feed_fingerprint() RPC (migration 020), an
 // md5 over id and updated_at of the FULL filtered set, checked BEFORE the list is read
 // so a 304 costs the database almost nothing. If the RPC errors (migration not applied)
-// the tag is the SHA-256 of the response body instead: the list is read, but the 304
-// still saves the response bytes. The RPC failure is logged once per call and never
-// fails the request.
+// the tag is the SHA-256 of `<total count>:<response body>` instead: the list is read,
+// but the 304 still saves the response bytes. The RPC failure is logged once per call
+// and never fails the request. Both kinds of tag carry the ETAG_VERSION prefix
+// (`"v1-<hex>"`); clients treat the tag as opaque and send it back verbatim.
 //
 // Never log or echo the bearer value or the secret. No CORS headers: the consumer
 // is not a browser.
@@ -45,6 +46,12 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 // The fields the consumer reads. Same shape PostgREST returned to the anon client.
 const TASK_COLUMNS = 'id,project,title,status,priority,metadata,updated_at';
 const MAX_ROWS = 2000;
+// Shape version, prefixed to every ETag (fingerprint and fallback alike). The
+// fingerprint only covers the rows, not how they are rendered, so a deploy that
+// changes the response for unchanged rows must change this value or clients keep
+// getting 304 for a body they no longer should have. BUMP IT when TASK_COLUMNS,
+// MAX_ROWS, the filter/order of the query, or the body shape change.
+const ETAG_VERSION = 'v1';
 // `openssl rand -hex 32` gives 64 characters. A shorter secret is treated as a
 // misconfiguration, because this token is the only access control.
 const MIN_TOKEN_LENGTH = 32;
@@ -138,13 +145,16 @@ export async function handler(req: Request): Promise<Response> {
     // Cheap check first: the fingerprint of the whole filtered set. A match answers 304
     // without reading the list. Any failure (function missing, network) drops to the
     // body-hash fallback below; it is logged once and never fails the request.
+    // This call MUST run before the list read below, and never concurrently with it:
+    // in this order the tag is never newer than the body, so a write in between costs
+    // at worst one extra 200 on the next poll, never a stale 304.
     let etag: string | null = null;
     try {
       const { data: fingerprint, error: fpError } = await supabase.rpc('tasks_feed_fingerprint');
       if (fpError || typeof fingerprint !== 'string' || fingerprint === '') {
         console.warn('tasks-feed: fingerprint unavailable, using body hash', fpError?.code ?? '');
       } else {
-        etag = `"${fingerprint}"`;
+        etag = `"${ETAG_VERSION}-${fingerprint}"`;
       }
     } catch (err) {
       console.warn(
@@ -178,7 +188,8 @@ export async function handler(req: Request): Promise<Response> {
     }
     const body = JSON.stringify(rows);
     if (etag === null) {
-      etag = `"${toHex(await sha256(body))}"`;
+      // count is in the hash: X-Total-Count can change while a capped body does not.
+      etag = `"${ETAG_VERSION}-${toHex(await sha256(`${count}:${body}`))}"`;
       if (ifNoneMatchMatches(ifNoneMatch, etag)) return notModified(etag);
     }
     return new Response(body, {

@@ -555,13 +555,19 @@ async function sha256Hex(input: string): Promise<string> {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// The fallback tag: shape version plus SHA-256 of `<count>:<body>`. count is what
+// supabase-js parsed from Content-Range (null when the header is absent).
+async function fallbackTag(count: number | null, rows: unknown): Promise<string> {
+  return `"v1-${await sha256Hex(`${count}:${JSON.stringify(rows)}`)}"`;
+}
+
 Deno.test('tasks-feed etag: a 200 carries the database fingerprint as a strong ETag', async () => {
   await withStubs(
     { token: FEED_TOKEN, fingerprint: FINGERPRINT, respond: () => postgrestOk(ROWS) },
     async () => {
       const res = await handler(request('GET', AUTH));
       assertEquals(res.status, 200, 'status');
-      assertEquals(res.headers.get('ETag'), `"${FINGERPRINT}"`, 'ETag');
+      assertEquals(res.headers.get('ETag'), `"v1-${FINGERPRINT}"`, 'ETag');
       assertEquals(await res.text(), JSON.stringify(ROWS), 'body unchanged');
     },
   );
@@ -586,10 +592,10 @@ Deno.test('tasks-feed etag: a changed fingerprint gives a different ETag', async
 });
 
 const matching: Array<[string, string]> = [
-  ['the exact strong tag', `"${FINGERPRINT}"`],
-  ['a weak validator of the same tag', `W/"${FINGERPRINT}"`],
-  ['a list holding the tag', `"other", "${FINGERPRINT}"`],
-  ['a list with weak tags and no spaces', `W/"other",W/"${FINGERPRINT}"`],
+  ['the exact strong tag', `"v1-${FINGERPRINT}"`],
+  ['a weak validator of the same tag', `W/"v1-${FINGERPRINT}"`],
+  ['a list holding the tag', `"other", "v1-${FINGERPRINT}"`],
+  ['a list with weak tags and no spaces', `W/"other",W/"v1-${FINGERPRINT}"`],
   ['the wildcard', '*'],
 ];
 
@@ -600,7 +606,7 @@ for (const [label, header] of matching) {
       async () => {
         const res = await handler(request('GET', AUTH, header));
         assertEquals(res.status, 304, 'status');
-        assertEquals(res.headers.get('ETag'), `"${FINGERPRINT}"`, 'ETag');
+        assertEquals(res.headers.get('ETag'), `"v1-${FINGERPRINT}"`, 'ETag');
         assertEquals(res.headers.get('X-Total-Count'), null, 'X-Total-Count');
         assertEquals(res.headers.get('X-Truncated'), null, 'X-Truncated');
         assertEquals(await res.text(), '', 'empty body');
@@ -612,8 +618,9 @@ for (const [label, header] of matching) {
 
 const notMatching: Array<[string, string]> = [
   ['another tag', '"stale"'],
-  ['a tag that only contains the current one', `"x${FINGERPRINT}"`],
-  ['the unquoted value', FINGERPRINT],
+  ['a tag that only contains the current one', `"xv1-${FINGERPRINT}"`],
+  ['the unquoted value', `v1-${FINGERPRINT}`],
+  ['the unversioned tag of an older deploy', `"${FINGERPRINT}"`],
   ['an empty value', ''],
 ];
 
@@ -624,7 +631,7 @@ for (const [label, header] of notMatching) {
       async () => {
         const res = await handler(request('GET', AUTH, header));
         assertEquals(res.status, 200, 'status');
-        assertEquals(res.headers.get('ETag'), `"${FINGERPRINT}"`, 'ETag');
+        assertEquals(res.headers.get('ETag'), `"v1-${FINGERPRINT}"`, 'ETag');
         assertEquals(await res.text(), JSON.stringify(ROWS), 'body');
       },
     );
@@ -649,7 +656,7 @@ Deno.test('tasks-feed etag: a 401 and a 405 win over a matching If-None-Match', 
 });
 
 Deno.test('tasks-feed etag fallback: a missing RPC hashes the body into the ETag', async () => {
-  const expected = `"${await sha256Hex(JSON.stringify(ROWS))}"`;
+  const expected = await fallbackTag(null, ROWS);
   const calls = await withStubs(
     { token: FEED_TOKEN, respond: () => postgrestOk(ROWS) },
     async () => {
@@ -663,7 +670,7 @@ Deno.test('tasks-feed etag fallback: a missing RPC hashes the body into the ETag
 });
 
 Deno.test('tasks-feed etag fallback: a matching body hash gets 304 with no body', async () => {
-  const etag = `"${await sha256Hex(JSON.stringify(ROWS))}"`;
+  const etag = await fallbackTag(null, ROWS);
   await withStubs({ token: FEED_TOKEN, respond: () => postgrestOk(ROWS) }, async () => {
     const res = await handler(request('GET', AUTH, etag));
     assertEquals(res.status, 304, 'status');
@@ -686,11 +693,30 @@ Deno.test('tasks-feed etag fallback: a changed task changes the body hash', asyn
   assertEquals(tags[0] !== tags[1], true, 'ETags differ');
 });
 
+Deno.test(
+  'tasks-feed etag fallback: a changed total with the same body changes the tag',
+  async () => {
+    const tags: Array<string | null> = [];
+    for (const range of ['0-1/2', '0-1/3']) {
+      await withStubs(
+        { token: FEED_TOKEN, respond: () => postgrestWithRange(ROWS, range) },
+        async () => {
+          const res = await handler(request('GET', AUTH));
+          tags.push(res.headers.get('ETag'));
+          await res.text();
+        },
+      );
+    }
+    assertEquals(tags[0], await fallbackTag(2, ROWS), 'tag hashes the count with the body');
+    assertEquals(tags[0] !== tags[1], true, 'ETags differ');
+  },
+);
+
 for (const mode of ['null', 'throw']) {
   Deno.test(
     `tasks-feed etag fallback: an RPC answer of "${mode}" falls back, no failure`,
     async () => {
-      const expected = `"${await sha256Hex(JSON.stringify(ROWS))}"`;
+      const expected = await fallbackTag(null, ROWS);
       await withStubs(
         { token: FEED_TOKEN, fingerprint: mode, respond: () => postgrestOk(ROWS) },
         async () => {

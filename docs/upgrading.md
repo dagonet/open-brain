@@ -27,7 +27,7 @@ The hosted Free plan allows 5 GB egress a month. This change cuts it three ways:
 5. **Rebuild or redeploy the web dashboard** (Vercel auto-deploys from `main`; locally `npm run build --prefix web`) for the dashboard list query.
 6. **Tell the `tasks-feed` poller** to send `If-None-Match` ([`edge-functions.md`](edge-functions.md#tasks-feed)).
 
-Rolling back: `DROP FUNCTION public.tasks_feed_fingerprint(); DROP FUNCTION public.match_thoughts_for_thought(uuid, int);` and redeploy the previous `detect-contradictions`.
+Rolling back: first redeploy the previous `detect-contradictions` (the new one calls `match_thoughts_for_thought()` and fails without it), then `DROP FUNCTION public.tasks_feed_fingerprint(); DROP FUNCTION public.match_thoughts_for_thought(uuid, int);`. `tasks-feed` needs no redeploy: without the fingerprint it falls back to the body hash.
 
 ## From 0.9 to 0.10: apply migration 019 before the MCP server and `brain task set`
 

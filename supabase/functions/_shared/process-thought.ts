@@ -19,6 +19,8 @@ const ALLOWED_THOUGHT_TYPES: ThoughtType[] = [
 const MAX_TEXT_LENGTH = 4000;
 // Every thoughts column except the 1536-dim embedding (about 15-20 KB as JSON). No caller
 // reads it back, so the lookup and the insert below name their columns instead of select('*').
+// Keep in sync with THOUGHT_COLUMNS in mcp-server/src/tools/list-recent.ts (same list,
+// a separate runtime). Never add `embedding` to either.
 const THOUGHT_COLUMNS = [
   'id',
   'idempotency_key',

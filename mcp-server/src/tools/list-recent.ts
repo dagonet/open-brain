@@ -7,6 +7,8 @@ export interface ListRecentParams {
   project?: string;
 }
 // Every thoughts column except the 1536-dim embedding (about 15-20 KB of JSON per row).
+// Keep in sync with THOUGHT_COLUMNS in supabase/functions/_shared/process-thought.ts
+// (same list, a separate runtime). Never add `embedding` to either.
 const THOUGHT_COLUMNS = [
   'id',
   'idempotency_key',
