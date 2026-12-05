@@ -37,7 +37,6 @@ describe('captureSingleThought', () => {
   });
 
   it('passes project in the request body when --project is provided', async () => {
-    let requestBody: unknown = null;
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
@@ -52,7 +51,7 @@ describe('captureSingleThought', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const callArgs = fetchMock.mock.calls[0];
-    requestBody = JSON.parse(callArgs[1].body as string);
+    const requestBody: unknown = JSON.parse(callArgs[1].body as string);
     expect(requestBody).toHaveProperty('project', 'my-project');
     expect(requestBody).toHaveProperty('text', 'test thought');
     expect(requestBody).toHaveProperty('source', 'cli');
