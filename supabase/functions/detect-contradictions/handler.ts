@@ -11,7 +11,7 @@
 // the MCP `contradictions_audit` tool — there is no per-capture trigger.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
-import { chatCompletionsStructured, generateEmbedding } from '../_shared/openai.ts';
+import { chatCompletionsStructured } from '../_shared/openai.ts';
 import { isServiceRoleAuthorized } from '../_shared/auth.ts';
 
 interface AuditRequest {
@@ -183,7 +183,7 @@ export async function handler(req: Request): Promise<Response> {
   // ---- 1. Fetch candidate thoughts -------------------------------------------------
   let candidatesQuery = supabase
     .from('thoughts')
-    .select('id, raw_text, topics, embedding_model, created_at, embedding')
+    .select('id, raw_text, topics, embedding_model, created_at')
     .is('deleted_at', null)
     .eq('embedding_model', currentEmbeddingModel)
     .not('embedding', 'is', null)
@@ -204,7 +204,7 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   const filteredCandidates = (candidates ?? []).filter(
-    (c: ThoughtRow & { embedding: unknown }) => !topicsIntersectDenylist(c.topics, denylist),
+    (c: ThoughtRow) => !topicsIntersectDenylist(c.topics, denylist),
   );
 
   stats.candidates_scanned = filteredCandidates.length;
@@ -213,38 +213,15 @@ export async function handler(req: Request): Promise<Response> {
   const seenPairs = new Set<string>();
 
   for (const candidate of filteredCandidates) {
-    let embedding: number[];
-    if (Array.isArray(candidate.embedding)) {
-      embedding = candidate.embedding as number[];
-    } else if (typeof candidate.embedding === 'string') {
-      try {
-        embedding = JSON.parse(candidate.embedding);
-      } catch {
-        // Re-embed as a fallback (rare; pgvector text format)
-        try {
-          embedding = await generateEmbedding(candidate.raw_text);
-        } catch (err) {
-          console.error('embedding regen failed:', err);
-          stats.errors += 1;
-          continue;
-        }
-      }
-    } else {
-      stats.errors += 1;
-      continue;
-    }
-
-    // ---- 2. Fetch nearest neighbours via match_thoughts -----------------------
-    const { data: neighbours, error: matchErr } = await supabase.rpc('match_thoughts', {
-      query_embedding: JSON.stringify(embedding),
+    // ---- 2. Fetch nearest neighbours, server-side ------------------------------
+    // match_thoughts_for_thought (migration 020) reads the stored embedding in SQL, so
+    // neither this vector nor the candidate's ever travels through PostgREST.
+    const { data: neighbours, error: matchErr } = await supabase.rpc('match_thoughts_for_thought', {
+      p_thought_id: candidate.id,
       match_count: 9, // 1 self + 8 neighbours
-      filter_thought_type: null,
-      filter_people: null,
-      filter_topics: null,
-      filter_days: null,
     });
     if (matchErr) {
-      console.error('match_thoughts failed:', matchErr);
+      console.error('match_thoughts_for_thought failed:', matchErr);
       stats.errors += 1;
       continue;
     }

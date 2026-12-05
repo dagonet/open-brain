@@ -16,6 +16,19 @@ Neither package is published to npm; "version" means what `brain --version` and 
 
 > Every hosted `supabase` command on this page (`db push`, `functions deploy`, `secrets set`) acts on the linked project. If this checkout is not linked yet: `supabase login` (once per machine, or set `SUPABASE_ACCESS_TOKEN`), then `supabase link --project-ref <project-ref>`. Details: [`install.md`](install.md#3-deploy-the-database).
 
+## Unreleased: egress reduction (migration 020)
+
+The hosted Free plan allows 5 GB egress a month. This change cuts it three ways: `tasks-feed` answers `304` to a matching `If-None-Match` (a 30 s poller then costs almost nothing), and no code path sends the 1536-dimension `embedding` of a thought to a client any more (MCP `thoughts_recent`, the dashboard list, the `capture-thought` response) or through PostgREST (`detect-contradictions` finds neighbours inside the database). Do the steps **in this order**:
+
+1. **Update your checkout** (`git pull`).
+2. **Apply migration 020 first:** `supabase db push --remote` (on CLI 2.x `--linked`). It adds `tasks_feed_fingerprint()` and `match_thoughts_for_thought()`, `service_role` only, and can be re-run.
+3. **Deploy the edge functions, each by name:** `supabase functions deploy tasks-feed`, `supabase functions deploy detect-contradictions`, `supabase functions deploy capture-thought`, `supabase functions deploy slack-webhook` (`capture-thought` and `slack-webhook` share `process-thought.ts`, so both need the new code). `detect-contradictions` needs migration 020 (without it each candidate counts an error); `tasks-feed` works without it by hashing the body.
+4. **Rebuild the MCP server** (`npm ci --prefix mcp-server && npm run build --prefix mcp-server`, then reconnect `open-brain` with `/mcp`) for the `thoughts_recent` column list.
+5. **Rebuild or redeploy the web dashboard** (Vercel auto-deploys from `main`; locally `npm run build --prefix web`) for the dashboard list query.
+6. **Tell the `tasks-feed` poller** to send `If-None-Match` ([`edge-functions.md`](edge-functions.md#tasks-feed)).
+
+Rolling back: `DROP FUNCTION public.tasks_feed_fingerprint(); DROP FUNCTION public.match_thoughts_for_thought(uuid, int);` and redeploy the previous `detect-contradictions`.
+
 ## From 0.9 to 0.10: apply migration 019 before the MCP server and `brain task set`
 
 0.10.0: `task_update` writes through the SQL function `task_apply_update()` (migration 019), so concurrent notes, merges and status changes are no longer lost (#115). The MCP server and the new CLI command `brain task set` need it; nothing else does. Without it `brain task set` prints `task set needs database migration 019 (task_apply_update)` and exits 1; the MCP server answers `task_update` the same way. Do the steps **in this order**:

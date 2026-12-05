@@ -6,6 +6,32 @@ export interface ListRecentParams {
   /** If omitted, falls back to OPEN_BRAIN_DEFAULT_PROJECT env var. */
   project?: string;
 }
+// Every thoughts column except the 1536-dim embedding (about 15-20 KB of JSON per row).
+const THOUGHT_COLUMNS = [
+  'id',
+  'idempotency_key',
+  'raw_text',
+  'embedding_model',
+  'embedding_dimensions',
+  'thought_type',
+  'people',
+  'topics',
+  'action_items',
+  'action_items_resolved',
+  'source',
+  'processing_status',
+  'metadata',
+  'deleted_at',
+  'created_at',
+  'updated_at',
+  'project',
+  'salience',
+  'supersedes_id',
+  'retrieval_count',
+  'last_retrieved_at',
+  'lifecycle_status',
+].join(',');
+
 export async function listRecent(
   supabase: SupabaseClient,
   params: ListRecentParams,
@@ -18,7 +44,7 @@ export async function listRecent(
 
   let query = supabase
     .from('thoughts')
-    .select('*')
+    .select(THOUGHT_COLUMNS)
     .is('deleted_at', null)
     .gte('created_at', since.toISOString());
 

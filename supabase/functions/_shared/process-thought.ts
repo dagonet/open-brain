@@ -17,6 +17,32 @@ const ALLOWED_THOUGHT_TYPES: ThoughtType[] = [
   'note',
 ];
 const MAX_TEXT_LENGTH = 4000;
+// Every thoughts column except the 1536-dim embedding (about 15-20 KB as JSON). No caller
+// reads it back, so the lookup and the insert below name their columns instead of select('*').
+const THOUGHT_COLUMNS = [
+  'id',
+  'idempotency_key',
+  'raw_text',
+  'embedding_model',
+  'embedding_dimensions',
+  'thought_type',
+  'people',
+  'topics',
+  'action_items',
+  'action_items_resolved',
+  'source',
+  'processing_status',
+  'metadata',
+  'deleted_at',
+  'created_at',
+  'updated_at',
+  'project',
+  'salience',
+  'supersedes_id',
+  'retrieval_count',
+  'last_retrieved_at',
+  'lifecycle_status',
+].join(',');
 function getSupabaseClient() {
   const url = Deno.env.get('SUPABASE_URL');
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -39,11 +65,11 @@ export async function processThought(input: ThoughtInput): Promise<ProcessingRes
   if (input.idempotency_key) {
     const { data: existing } = await supabase
       .from('thoughts')
-      .select('*')
+      .select(THOUGHT_COLUMNS)
       .eq('idempotency_key', input.idempotency_key)
       .maybeSingle();
     if (existing) {
-      return { thought: existing as ThoughtRecord, is_duplicate: true };
+      return { thought: existing as unknown as ThoughtRecord, is_duplicate: true };
     }
   }
   // 3. Call embedding and metadata extraction in parallel
@@ -116,11 +142,15 @@ export async function processThought(input: ThoughtInput): Promise<ProcessingRes
   if (input.idempotency_key) {
     record.idempotency_key = input.idempotency_key;
   }
-  const { data, error } = await supabase.from('thoughts').insert(record).select('*').single();
+  const { data, error } = await supabase
+    .from('thoughts')
+    .insert(record)
+    .select(THOUGHT_COLUMNS)
+    .single();
   if (error) {
     throw new Error('Failed to insert thought: ' + error.message);
   }
-  const thoughtId = (data as ThoughtRecord).id;
+  const thoughtId = (data as unknown as ThoughtRecord).id;
   // 7. Insert entity descriptions (best-effort, non-blocking)
   if (entityDescriptions.length > 0) {
     const rows = entityDescriptions.map((e) => ({
@@ -165,7 +195,7 @@ export async function processThought(input: ThoughtInput): Promise<ProcessingRes
   }
 
   return {
-    thought: data as ThoughtRecord,
+    thought: data as unknown as ThoughtRecord,
     is_duplicate: false,
     duplicate_candidate: duplicateCandidate,
   };

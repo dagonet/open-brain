@@ -28,6 +28,15 @@
 //      X-Total-Count (exact number of matching rows) and X-Truncated (true when more
 //      rows match than were returned) are response headers. A database error answers a generic 500, never the database message.
 //
+// Conditional GET (egress): every 200 carries a strong ETag, and a matching
+// If-None-Match gets a 304 with an empty body (ETag only, no X-Total-Count or
+// X-Truncated). The tag is the public.tasks_feed_fingerprint() RPC (migration 020), an
+// md5 over id and updated_at of the FULL filtered set, checked BEFORE the list is read
+// so a 304 costs the database almost nothing. If the RPC errors (migration not applied)
+// the tag is the SHA-256 of the response body instead: the list is read, but the 304
+// still saves the response bytes. The RPC failure is logged once per call and never
+// fails the request.
+//
 // Never log or echo the bearer value or the secret. No CORS headers: the consumer
 // is not a browser.
 
@@ -68,6 +77,27 @@ async function isAuthorized(authHeader: string | null, feedToken: string): Promi
   return digestsEqual(given, expected);
 }
 
+function toHex(bytes: Uint8Array): string {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// True when an If-None-Match header (a list of entity tags, or `*`) matches `etag`.
+// GET uses the weak comparison (RFC 9110 section 13.1.2): the W/ prefix is ignored.
+// Exported for tests.
+export function ifNoneMatchMatches(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  const strip = (tag: string) => (tag.startsWith('W/') ? tag.slice(2) : tag);
+  const current = strip(etag);
+  return header.split(',').some((part) => {
+    const tag = part.trim();
+    return tag === '*' || (tag !== '' && strip(tag) === current);
+  });
+}
+
+function notModified(etag: string): Response {
+  return new Response(null, { status: 304, headers: { ETag: etag } });
+}
+
 function jsonResponse(
   status: number,
   body: unknown,
@@ -103,6 +133,27 @@ export async function handler(req: Request): Promise<Response> {
     const supabase = createClient(supabaseUrl, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    const ifNoneMatch = req.headers.get('If-None-Match');
+
+    // Cheap check first: the fingerprint of the whole filtered set. A match answers 304
+    // without reading the list. Any failure (function missing, network) drops to the
+    // body-hash fallback below; it is logged once and never fails the request.
+    let etag: string | null = null;
+    try {
+      const { data: fingerprint, error: fpError } = await supabase.rpc('tasks_feed_fingerprint');
+      if (fpError || typeof fingerprint !== 'string' || fingerprint === '') {
+        console.warn('tasks-feed: fingerprint unavailable, using body hash', fpError?.code ?? '');
+      } else {
+        etag = `"${fingerprint}"`;
+      }
+    } catch (err) {
+      console.warn(
+        'tasks-feed: fingerprint failed, using body hash',
+        err instanceof Error ? err.name : 'unknown',
+      );
+    }
+    if (etag !== null && ifNoneMatchMatches(ifNoneMatch, etag)) return notModified(etag);
+
     const { data, error, count } = await supabase
       .from('tasks')
       .select(TASK_COLUMNS, { count: 'exact' })
@@ -125,7 +176,15 @@ export async function handler(req: Request): Promise<Response> {
       headers['X-Total-Count'] = String(count);
       headers['X-Truncated'] = String(count > rows.length);
     }
-    return jsonResponse(200, rows, headers);
+    const body = JSON.stringify(rows);
+    if (etag === null) {
+      etag = `"${toHex(await sha256(body))}"`;
+      if (ifNoneMatchMatches(ifNoneMatch, etag)) return notModified(etag);
+    }
+    return new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', ETag: etag, ...headers },
+    });
   } catch (err) {
     console.error('tasks-feed: unexpected error', err instanceof Error ? err.message : 'unknown');
     return jsonResponse(500, { error: 'Internal error' });

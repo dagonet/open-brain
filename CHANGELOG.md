@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Migration 020: `tasks_feed_fingerprint()` (an md5 over id and `updated_at` of the tasks `tasks-feed` serves) and `match_thoughts_for_thought(p_thought_id, match_count)` (nearest neighbours of a stored thought, read inside the database), both `SECURITY INVOKER`, `service_role` only. Apply it before deploying (see `docs/upgrading.md`).
+- `tasks-feed` conditional GET: every `200` has a strong `ETag` over the full filtered set, and a matching `If-None-Match` (exact tag, list, `*`, or `W/` weak form) gets `304` with an empty body, before the task list is read. Without migration 020 the tag is a SHA-256 of the body (logged once per call). Contract in `docs/edge-functions.md#tasks-feed`.
+
+### Changed
+
+- Egress: the thought `embedding` vector (about 15 to 20 KB of JSON per row) is no longer returned to clients. MCP `thoughts_recent`, the dashboard list page and `process-thought` (the idempotency lookup and the insert behind `capture-thought` and `slack-webhook`, so the `capture-thought` response too) select named columns instead of `*`; `thought` in the `capture-thought` response simply has no `embedding` key. `detect-contradictions` no longer selects candidate embeddings or sends them back through `match_thoughts`: it calls `match_thoughts_for_thought` with the thought id (needs migration 020), so the "re-embed on a bad vector" fallback is gone.
+
 ## [0.10.0] - 2026-11-14
 
 Component versions: `mcp-server` 0.10.0, `cli` 1.4.0, `web` 1.0.1 (the components are
