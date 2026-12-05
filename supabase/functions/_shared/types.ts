@@ -17,7 +17,6 @@ export interface ThoughtRecord {
   id: string;
   idempotency_key: string | null;
   raw_text: string;
-  embedding: number[] | null;
   embedding_model: string;
   embedding_dimensions: number;
   thought_type: ThoughtType | null;

@@ -9,6 +9,10 @@ import EmptyState from '@/components/EmptyState';
 import { fetchDashboardCounts } from '@/lib/dashboard-counts';
 
 const PAGE_SIZE = 20;
+// The columns of Thought (lib/types.ts), which ThoughtCard renders. Never select('*') on
+// thoughts: it ships the 1536-dim embedding (about 15-20 KB of JSON per row) on every page.
+const THOUGHT_COLUMNS =
+  'id, raw_text, thought_type, people, topics, action_items, action_items_resolved, source, processing_status, metadata, created_at, updated_at, deleted_at';
 
 interface PageProps {
   searchParams: Promise<SearchParams>;
@@ -33,7 +37,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
   // Build query
   let query = supabase
     .from('thoughts')
-    .select('*', { count: 'exact' })
+    .select(THOUGHT_COLUMNS, { count: 'exact' })
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false });

@@ -59,6 +59,24 @@ describe('listRecent', () => {
     expect(result).toEqual([]);
   });
 
+  it('selects named columns and never the embedding vector', async () => {
+    const mock = createMockSupabase();
+    mock.resolvesWith([]);
+
+    await listRecent(mock.client, {});
+
+    const select = (mock.client as unknown as Record<string, ReturnType<typeof vi.fn>>).select;
+    expect(select).toHaveBeenCalledTimes(1);
+    const columns = String(select.mock.calls[0][0])
+      .split(',')
+      .map((c) => c.trim());
+    expect(columns).not.toContain('*');
+    expect(columns).not.toContain('embedding');
+    expect(columns).toEqual(
+      expect.arrayContaining(['id', 'raw_text', 'thought_type', 'topics', 'created_at', 'project']),
+    );
+  });
+
   it('returns error on supabase failure', async () => {
     const mock = createMockSupabase();
     mock.resolvesWith(null, { message: 'connection error' });

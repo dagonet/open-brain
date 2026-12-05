@@ -32,15 +32,46 @@ interface Stubs {
   supabaseUrl?: string;
   // Answers the stubbed fetch. The default fails the test run when fetch is reached.
   respond?: (call: FetchCall) => Response | Promise<Response>;
+  // What the tasks_feed_fingerprint RPC answers. A string is the fingerprint itself;
+  // 'missing' (the default) is PostgREST's "function not found" (migration 020 not
+  // applied), which sends the handler down the body-hash fallback; 'null' answers JSON
+  // null and 'throw' a network error. RPC calls are kept out of the returned fetch calls
+  // and collected in rpcCalls, so tests about the task query count only that query.
+  fingerprint?: string;
 }
 
 const ENV_NAMES = ['TASKS_FEED_TOKEN', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'] as const;
+const RPC_PATH = '/rest/v1/rpc/tasks_feed_fingerprint';
+let rpcCalls: FetchCall[] = [];
 
-// Runs fn with env + fetch stubbed; returns the fetch calls it made.
+function fingerprintResponse(mode: string): Promise<Response> {
+  if (mode === 'throw') return Promise.reject(new TypeError('network down (internal detail)'));
+  if (mode === 'missing') {
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          code: 'PGRST202',
+          message: 'Could not find the function public.tasks_feed_fingerprint without parameters',
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+  }
+  const value = mode === 'null' ? null : mode;
+  return Promise.resolve(
+    new Response(JSON.stringify(value), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+// Runs fn with env + fetch stubbed; returns the fetch calls it made (RPC calls aside).
 async function withStubs(stubs: Stubs, fn: () => Promise<void>): Promise<FetchCall[]> {
   const realFetch = globalThis.fetch;
   const prev = ENV_NAMES.map((name) => [name, Deno.env.get(name)] as const);
   const calls: FetchCall[] = [];
+  rpcCalls = [];
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
     const req = input instanceof Request ? input : null;
     const call: FetchCall = {
@@ -48,10 +79,15 @@ async function withStubs(stubs: Stubs, fn: () => Promise<void>): Promise<FetchCa
       method: req ? req.method : (init?.method ?? 'GET'),
       headers: new Headers(req ? req.headers : init?.headers),
     };
-    calls.push(call);
     if (!stubs.respond) {
+      calls.push(call);
       return Promise.reject(new Error('fetch must not be reached in this test'));
     }
+    if (call.url.pathname === RPC_PATH) {
+      rpcCalls.push(call);
+      return fingerprintResponse(stubs.fingerprint ?? 'missing');
+    }
+    calls.push(call);
     return Promise.resolve(stubs.respond(call));
   }) as typeof fetch;
   for (const name of ENV_NAMES) Deno.env.delete(name);
@@ -70,9 +106,10 @@ async function withStubs(stubs: Stubs, fn: () => Promise<void>): Promise<FetchCa
   return calls;
 }
 
-function request(method: string, authorization?: string): Request {
+function request(method: string, authorization?: string, ifNoneMatch?: string): Request {
   const headers: Record<string, string> = {};
   if (authorization !== undefined) headers.Authorization = authorization;
+  if (ifNoneMatch !== undefined) headers['If-None-Match'] = ifNoneMatch;
   return new Request('http://localhost/functions/v1/tasks-feed', { method, headers });
 }
 
@@ -505,3 +542,231 @@ Deno.test('tasks-feed: 500 and no work when the Supabase URL is missing', async 
   });
   assertEquals(calls.length, 0, 'fetch calls');
 });
+
+// ---------------------------------------------------------------------------
+// Conditional GET: ETag / If-None-Match / 304.
+// ---------------------------------------------------------------------------
+
+const FINGERPRINT = '0123456789abcdef0123456789abcdef';
+const AUTH = `Bearer ${FEED_TOKEN}`;
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = await sha256(input);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The fallback tag: shape version plus SHA-256 of `<count>:<body>`. count is what
+// supabase-js parsed from Content-Range (null when the header is absent).
+async function fallbackTag(count: number | null, rows: unknown): Promise<string> {
+  return `"v1-${await sha256Hex(`${count}:${JSON.stringify(rows)}`)}"`;
+}
+
+Deno.test('tasks-feed etag: a 200 carries the database fingerprint as a strong ETag', async () => {
+  await withStubs(
+    { token: FEED_TOKEN, fingerprint: FINGERPRINT, respond: () => postgrestOk(ROWS) },
+    async () => {
+      const res = await handler(request('GET', AUTH));
+      assertEquals(res.status, 200, 'status');
+      assertEquals(res.headers.get('ETag'), `"v1-${FINGERPRINT}"`, 'ETag');
+      assertEquals(await res.text(), JSON.stringify(ROWS), 'body unchanged');
+    },
+  );
+  assertEquals(rpcCalls.length, 1, 'rpc calls');
+  assertEquals(rpcCalls[0].method, 'POST', 'rpc method');
+  assertEquals(rpcCalls[0].headers.get('apikey'), FAKE_SERVICE_KEY, 'rpc runs as service role');
+});
+
+Deno.test('tasks-feed etag: a changed fingerprint gives a different ETag', async () => {
+  const tags: Array<string | null> = [];
+  for (const fingerprint of ['aaaa', 'bbbb']) {
+    await withStubs(
+      { token: FEED_TOKEN, fingerprint, respond: () => postgrestOk([]) },
+      async () => {
+        const res = await handler(request('GET', AUTH));
+        tags.push(res.headers.get('ETag'));
+        await res.text();
+      },
+    );
+  }
+  assertEquals(tags[0] !== tags[1], true, `ETags differ (${tags.join(' vs ')})`);
+});
+
+const matching: Array<[string, string]> = [
+  ['the exact strong tag', `"v1-${FINGERPRINT}"`],
+  ['a weak validator of the same tag', `W/"v1-${FINGERPRINT}"`],
+  ['a list holding the tag', `"other", "v1-${FINGERPRINT}"`],
+  ['a list with weak tags and no spaces', `W/"other",W/"v1-${FINGERPRINT}"`],
+  ['the wildcard', '*'],
+];
+
+for (const [label, header] of matching) {
+  Deno.test(`tasks-feed etag: If-None-Match with ${label} gets 304 and no list query`, async () => {
+    const calls = await withStubs(
+      { token: FEED_TOKEN, fingerprint: FINGERPRINT, respond: () => postgrestOk(ROWS) },
+      async () => {
+        const res = await handler(request('GET', AUTH, header));
+        assertEquals(res.status, 304, 'status');
+        assertEquals(res.headers.get('ETag'), `"v1-${FINGERPRINT}"`, 'ETag');
+        assertEquals(res.headers.get('X-Total-Count'), null, 'X-Total-Count');
+        assertEquals(res.headers.get('X-Truncated'), null, 'X-Truncated');
+        assertEquals(await res.text(), '', 'empty body');
+      },
+    );
+    assertEquals(calls.length, 0, 'the task list is not fetched on a 304');
+  });
+}
+
+const notMatching: Array<[string, string]> = [
+  ['another tag', '"stale"'],
+  ['a tag that only contains the current one', `"xv1-${FINGERPRINT}"`],
+  ['the unquoted value', `v1-${FINGERPRINT}`],
+  ['the unversioned tag of an older deploy', `"${FINGERPRINT}"`],
+  ['an empty value', ''],
+];
+
+for (const [label, header] of notMatching) {
+  Deno.test(`tasks-feed etag: If-None-Match with ${label} gets the full 200`, async () => {
+    const calls = await withStubs(
+      { token: FEED_TOKEN, fingerprint: FINGERPRINT, respond: () => postgrestOk(ROWS) },
+      async () => {
+        const res = await handler(request('GET', AUTH, header));
+        assertEquals(res.status, 200, 'status');
+        assertEquals(res.headers.get('ETag'), `"v1-${FINGERPRINT}"`, 'ETag');
+        assertEquals(await res.text(), JSON.stringify(ROWS), 'body');
+      },
+    );
+    assertEquals(calls.length, 1, 'the task list is fetched');
+  });
+}
+
+Deno.test('tasks-feed etag: a 401 and a 405 win over a matching If-None-Match', async () => {
+  await withStubs(
+    { token: FEED_TOKEN, fingerprint: FINGERPRINT, respond: () => postgrestOk([]) },
+    async () => {
+      const denied = await handler(request('GET', 'Bearer wrong-token', '*'));
+      assertEquals(denied.status, 401, 'wrong token');
+      assertEquals(denied.headers.get('ETag'), null, '401 has no ETag');
+      await denied.text();
+      const post = await handler(request('POST', AUTH, '*'));
+      assertEquals(post.status, 405, 'wrong method');
+      await post.text();
+    },
+  );
+  assertEquals(rpcCalls.length, 0, 'no rpc before the auth and method checks');
+});
+
+Deno.test('tasks-feed etag fallback: a missing RPC hashes the body into the ETag', async () => {
+  const expected = await fallbackTag(null, ROWS);
+  const calls = await withStubs(
+    { token: FEED_TOKEN, respond: () => postgrestOk(ROWS) },
+    async () => {
+      const res = await handler(request('GET', AUTH));
+      assertEquals(res.status, 200, 'status');
+      assertEquals(res.headers.get('ETag'), expected, 'ETag is the SHA-256 of the body');
+      assertEquals(await res.text(), JSON.stringify(ROWS), 'body unchanged');
+    },
+  );
+  assertEquals(calls.length, 1, 'fetch calls');
+});
+
+Deno.test('tasks-feed etag fallback: a matching body hash gets 304 with no body', async () => {
+  const etag = await fallbackTag(null, ROWS);
+  await withStubs({ token: FEED_TOKEN, respond: () => postgrestOk(ROWS) }, async () => {
+    const res = await handler(request('GET', AUTH, etag));
+    assertEquals(res.status, 304, 'status');
+    assertEquals(res.headers.get('ETag'), etag, 'ETag');
+    assertEquals(res.headers.get('X-Total-Count'), null, 'X-Total-Count');
+    assertEquals(await res.text(), '', 'empty body');
+  });
+});
+
+Deno.test('tasks-feed etag fallback: a changed task changes the body hash', async () => {
+  const changed = [{ ...ROWS[0], status: 'done' }, ...ROWS.slice(1)];
+  const tags: Array<string | null> = [];
+  for (const rows of [ROWS, changed]) {
+    await withStubs({ token: FEED_TOKEN, respond: () => postgrestOk(rows) }, async () => {
+      const res = await handler(request('GET', AUTH));
+      tags.push(res.headers.get('ETag'));
+      await res.text();
+    });
+  }
+  assertEquals(tags[0] !== tags[1], true, 'ETags differ');
+});
+
+Deno.test(
+  'tasks-feed etag fallback: a changed total with the same body changes the tag',
+  async () => {
+    const tags: Array<string | null> = [];
+    for (const range of ['0-1/2', '0-1/3']) {
+      await withStubs(
+        { token: FEED_TOKEN, respond: () => postgrestWithRange(ROWS, range) },
+        async () => {
+          const res = await handler(request('GET', AUTH));
+          tags.push(res.headers.get('ETag'));
+          await res.text();
+        },
+      );
+    }
+    assertEquals(tags[0], await fallbackTag(2, ROWS), 'tag hashes the count with the body');
+    assertEquals(tags[0] !== tags[1], true, 'ETags differ');
+  },
+);
+
+for (const mode of ['null', 'throw']) {
+  Deno.test(
+    `tasks-feed etag fallback: an RPC answer of "${mode}" falls back, no failure`,
+    async () => {
+      const expected = await fallbackTag(null, ROWS);
+      await withStubs(
+        { token: FEED_TOKEN, fingerprint: mode, respond: () => postgrestOk(ROWS) },
+        async () => {
+          const res = await handler(request('GET', AUTH));
+          assertEquals(res.status, 200, 'status');
+          assertEquals(res.headers.get('ETag'), expected, 'ETag');
+          assertNoLeak(await res.text(), 'internal detail', 'body');
+        },
+      );
+    },
+  );
+}
+
+Deno.test('tasks-feed etag fallback: the RPC failure is logged once, without secrets', async () => {
+  const realError = console.error;
+  const realWarn = console.warn;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => void logged.push(args.join(' '));
+  console.warn = (...args: unknown[]) => void logged.push(args.join(' '));
+  try {
+    await withStubs({ token: FEED_TOKEN, respond: () => postgrestOk(ROWS) }, async () => {
+      const res = await handler(request('GET', AUTH));
+      await res.text();
+    });
+  } finally {
+    console.error = realError;
+    console.warn = realWarn;
+  }
+  assertEquals(logged.length, 1, `log lines (${logged.join(' | ')})`);
+  assertNoLeak(logged[0], FEED_TOKEN, 'log');
+  assertNoLeak(logged[0], FAKE_SERVICE_KEY, 'log');
+});
+
+Deno.test(
+  'tasks-feed etag fallback: a failing list query is still a 500 after an RPC miss',
+  async () => {
+    await withStubs(
+      {
+        token: FEED_TOKEN,
+        respond: () =>
+          new Response(JSON.stringify({ code: '42501', message: 'denied' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      },
+      async () => {
+        const res = await handler(request('GET', AUTH, '*'));
+        assertEquals(res.status, 500, 'status');
+        assertEquals(JSON.parse(await res.text()).error, 'Internal error', 'error');
+      },
+    );
+  },
+);

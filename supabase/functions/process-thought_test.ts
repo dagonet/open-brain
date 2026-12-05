@@ -26,8 +26,12 @@ const json = (body: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   });
 
+// Every request to /rest/v1/thoughts of the last run() (method + URL), for column-list checks.
+let thoughtsRequests: Array<{ method: string; url: URL }> = [];
+
 // nearDups: what the find_near_dups RPC returns.
-async function run(nearDups: unknown[]) {
+async function run(nearDups: unknown[], idempotencyKey?: string) {
+  thoughtsRequests = [];
   const realFetch = globalThis.fetch;
   const prev = Object.keys(ENV).map((k) => [k, Deno.env.get(k)] as const);
   for (const [k, v] of Object.entries(ENV)) Deno.env.set(k, v);
@@ -42,6 +46,11 @@ async function run(nearDups: unknown[]) {
           : json({ error: 'unavailable' }, 500),
       );
     }
+    if (url.pathname === '/rest/v1/thoughts')
+      thoughtsRequests.push({ method: req?.method ?? init?.method ?? 'GET', url });
+    if (url.pathname === '/rest/v1/thoughts' && (req?.method ?? init?.method) === 'GET') {
+      return Promise.resolve(json([{ id: 'existing-id', raw_text: 'a thought' }]));
+    }
     if (url.pathname === '/rest/v1/thoughts' && (req?.method ?? init?.method) === 'POST') {
       return Promise.resolve(json({ id: 'new-id', raw_text: 'a thought' }));
     }
@@ -51,7 +60,11 @@ async function run(nearDups: unknown[]) {
     return Promise.reject(new Error(`unexpected fetch ${url.href}`));
   }) as typeof fetch;
   try {
-    return await processThought({ text: 'a thought', source: 'cli' });
+    return await processThought({
+      text: 'a thought',
+      source: 'cli',
+      idempotency_key: idempotencyKey,
+    });
   } finally {
     globalThis.fetch = realFetch;
     for (const [k, v] of prev) {
@@ -86,5 +99,36 @@ Deno.test(
       false,
       'serialised result',
     );
+  },
+);
+
+// The embedding is about 15-20 KB of JSON per thought and no caller reads it back
+// (capture-thought, slack-webhook, the MCP and CLI capture output), so both reads
+// of the thoughts table name their columns.
+function assertExplicitColumns(select: string | null, msg: string) {
+  if (!select) throw new Error(`${msg}: no select parameter`);
+  const columns = select.split(',').map((c) => c.trim());
+  assertEquals(columns.includes('*'), false, `${msg}: select * returns the embedding`);
+  assertEquals(columns.includes('embedding'), false, `${msg}: embedding is selected`);
+  for (const needed of ['id', 'thought_type', 'people', 'topics', 'action_items', 'raw_text']) {
+    assertEquals(columns.includes(needed), true, `${msg}: ${needed} is selected`);
+  }
+}
+
+Deno.test('processThought: the insert returns named columns, never the embedding', async () => {
+  await run([]);
+  const inserts = thoughtsRequests.filter((r) => r.method === 'POST');
+  assertEquals(inserts.length, 1, 'insert requests');
+  assertExplicitColumns(inserts[0].url.searchParams.get('select'), 'insert');
+});
+
+Deno.test(
+  'processThought: the idempotency lookup returns named columns, never the embedding',
+  async () => {
+    const result = await run([], 'key-1');
+    assertEquals(result.is_duplicate, true, 'existing row found');
+    const lookups = thoughtsRequests.filter((r) => r.method === 'GET');
+    assertEquals(lookups.length, 1, 'lookup requests');
+    assertExplicitColumns(lookups[0].url.searchParams.get('select'), 'lookup');
   },
 );
