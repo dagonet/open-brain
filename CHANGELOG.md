@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Lint toolchain: `cli` and `mcp-server` move to ESLint 10 (`eslint` ^10.16.0, `@eslint/js` ^10.0.1, `typescript-eslint` ^8.74.0). `web` stays on ESLint 9 because `eslint-config-next`'s plugins (`eslint-plugin-react`, `-import`, `-jsx-a11y`) do not yet declare ESLint 10 support. One dead initial assignment in a `cli` test was removed (new `no-useless-assignment` rule).
 - Egress: the thought `embedding` vector (about 15 to 20 KB of JSON per row) is no longer returned to clients. MCP `thoughts_recent`, the dashboard list page and `process-thought` (the idempotency lookup and the insert behind `capture-thought` and `slack-webhook`, so the `capture-thought` response too) select named columns instead of `*`; `thought` in the `capture-thought` response simply has no `embedding` key. `detect-contradictions` no longer selects candidate embeddings or sends them back through `match_thoughts`: it calls `match_thoughts_for_thought` with the thought id (needs migration 020), so the "re-embed on a bad vector" fallback is gone.
 
 ## [0.10.0] - 2026-11-14
