@@ -12,7 +12,7 @@ Symptoms, causes and fixes. Each entry names the document with the details.
 - [`task_update` or `brain task set` says it needs migration 019](#task_update-or-brain-task-set-says-it-needs-migration-019)
 - [`supabase link` or `db push` fails with `ProjectRefNotLinkedError` or `AccessTokenRequiredError`](#supabase-link-or-db-push-fails-with-projectrefnotlinkederror-or-accesstokenrequirederror)
 - [The MCP server on Node older than 22](#the-mcp-server-on-node-older-than-22)
-- [The CLI tests need Node 22.12 or newer](#the-cli-tests-need-node-2212-or-newer)
+- [The CLI tests and lint need Node 22.13 or newer](#the-cli-tests-and-lint-need-node-2213-or-newer)
 - [`entrypoint path does not exist` on Windows](#entrypoint-path-does-not-exist-on-windows)
 - [The near-duplicate hint never appears](#the-near-duplicate-hint-never-appears)
 - [The `private` schema is exposed](#the-private-schema-is-exposed)
@@ -97,9 +97,9 @@ See [`install.md`](install.md#3-deploy-the-database).
 
 The MCP server needs Node 22 or later: `mcp-server/package.json` declares `engines.node >=22`, and so does `openai` 7. On an older Node, `npm ci --prefix mcp-server` prints `EBADENGINE` (Unsupported engine) warnings and still installs; it stops with an error only when npm's `engine-strict` is set. Older Node is unsupported and untested, so do not rely on it even if the server starts. Check `node --version`, upgrade to Node 22 or later, then rebuild: `npm ci --prefix mcp-server && npm run build --prefix mcp-server`, and reconnect `open-brain` with `/mcp`.
 
-## The CLI tests need Node 22.12 or newer
+## The CLI tests and lint need Node 22.13 or newer
 
-The CLI runs and builds on Node 18 and later, but `npm ci` warns below 22.12 and the test suite (vitest 5) needs Node 22.12 or newer. If `npm test --prefix cli` fails on an older Node, upgrade Node (the dashboard needs 20.9 or newer, so 22 covers everything). See [`cli.md`](cli.md#install-and-rebuild).
+The CLI runs and builds on Node 18 and later, but `npm ci` warns below 22.13; the test suite (vitest 5) and ESLint 10 need Node 22.13 or newer. If `npm test --prefix cli` or ESLint fails on an older Node, upgrade Node (the dashboard needs 20.9 or newer, so 22.13 or newer covers everything). See [`cli.md`](cli.md#install-and-rebuild).
 
 ## `entrypoint path does not exist` on Windows
 

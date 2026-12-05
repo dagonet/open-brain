@@ -19,7 +19,7 @@ Without the global install, run `node cli/dist/brain.js "your thought here"` or 
 
 **After every `git pull`, rebuild:** `npm ci --prefix cli && npm run build --prefix cli`. `brain` runs the compiled `cli/dist/`, so until you rebuild it keeps running the old code.
 
-Node.js 18+ runs the CLI and builds it, but `npm ci` warns below 22.12 and the CLI test suite (vitest 5) needs 22.12+.
+Node.js 18+ runs the CLI and builds it, but `npm ci` warns below 22.13; the CLI test suite (vitest 5) and ESLint 10 need 22.13+.
 
 ## Configuration
 

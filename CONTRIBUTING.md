@@ -4,7 +4,7 @@ Thanks for your interest in contributing! Here's how to get started.
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 22 recommended (the MCP server needs 22+; the CLI runs on 18+, but `npm ci` warns below 22.12 and the CLI tests need 22.12+; the dashboard needs 20.9+)
+- [Node.js](https://nodejs.org/) 22 recommended (the MCP server needs 22+; the CLI runs on 18+, but `npm ci` warns below 22.13; the CLI tests (vitest 5) and ESLint 10 need 22.13+; the dashboard needs 20.9+)
 - [Supabase account](https://supabase.com/) (free tier works), or Docker and the Supabase CLI for a [local stack](#testing-against-a-local-stack)
 - [Supabase CLI](https://supabase.com/docs/guides/cli)
 - [OpenAI API key](https://platform.openai.com/api-keys)
@@ -146,7 +146,7 @@ documented surface always matches the code.
 
 | Component | Path | Runtime |
 |-----------|------|---------|
-| CLI | `cli/` | Node.js 18+ (tests: 22.12+) |
+| CLI | `cli/` | Node.js 18+ (tests and lint: 22.13+) |
 | MCP Server | `mcp-server/` | Node.js 22+ |
 | Edge Functions | `supabase/functions/` | Deno |
 | Web Dashboard | `web/` | Next.js 16 |
