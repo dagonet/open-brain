@@ -1,203 +1,95 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
-
-/** Base node fields required by the force simulation physics tick. */
-export interface SimNodeBase {
-  id: string;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-}
-
-/** Base edge fields required by the force simulation physics tick. */
-export interface SimEdgeBase {
-  source: string;
-  target: string;
-}
-
-export const DEFAULT_WIDTH = 900;
-export const DEFAULT_HEIGHT = 650;
-export const DEFAULT_RADIUS = 12;
+import { useEffect, useRef, useCallback } from 'react';
+import {
+  DEFAULT_HEIGHT,
+  DEFAULT_WIDTH,
+  stepSimulation,
+  type Graph,
+  type SimEdgeBase,
+  type SimNodeBase,
+} from './graph-sim';
 
 /**
- * Shared force-simulation hook extracted from the original contradiction graph.
+ * Writes the current node positions straight to the SVG (no React render).
+ * Elements are matched by class and data-id / data-source / data-target.
+ */
+function paint(svg: SVGSVGElement, byId: Map<string, SimNodeBase>) {
+  svg.querySelectorAll<SVGCircleElement>('circle.node').forEach((el) => {
+    const n = byId.get(el.getAttribute('data-id') ?? '');
+    if (n) {
+      el.setAttribute('cx', String(n.x));
+      el.setAttribute('cy', String(n.y));
+    }
+  });
+
+  svg.querySelectorAll<SVGTextElement>('text.label').forEach((el) => {
+    const n = byId.get(el.getAttribute('data-id') ?? '');
+    if (n) {
+      el.setAttribute('x', String(n.x));
+      el.setAttribute('y', String(n.y + n.r + 14));
+    }
+  });
+
+  svg.querySelectorAll<SVGLineElement>('line.edge').forEach((el) => {
+    const a = byId.get(el.getAttribute('data-source') ?? '');
+    const b = byId.get(el.getAttribute('data-target') ?? '');
+    if (a && b) {
+      el.setAttribute('x1', String(a.x));
+      el.setAttribute('y1', String(a.y));
+      el.setAttribute('x2', String(b.x));
+      el.setAttribute('y2', String(b.y));
+    }
+  });
+}
+
+/**
+ * Runs a prebuilt (immutable) graph through the force simulation.
  *
- * Manages:
- *  - Graph construction (via buildGraph callback)
- *  - Physics tick (Coulomb repulsion, Hooke spring, center gravity, damping)
- *  - SVG render loop (queries elements by class / data-attribute)
- *  - Pointer drag handlers
- *
- * Each view supplies its own buildGraph and getNodeRadius functions and
- * renders its own SVG JSX. The hook handles everything else.
+ * The graph is built purely during render by the caller (useMemo). This hook
+ * clones its nodes into a ref, steps the physics in one rAF loop and writes
+ * the positions to the DOM; React is not re-rendered per frame. A new graph
+ * restarts the simulation and cancels the previous loop.
  */
 export function useSimulation<N extends SimNodeBase, E extends SimEdgeBase>(
-  buildGraph: () => { nodes: N[]; edges: E[] },
-  getNodeRadius: (node: N) => number,
-  deps: React.DependencyList,
+  graph: Graph<N, E>,
   width: number = DEFAULT_WIDTH,
   height: number = DEFAULT_HEIGHT,
 ) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const animRef = useRef<number>(0);
-  const [simReady, setSimReady] = useState(false);
-
-  const nodesRef = useRef<N[]>([]);
-  const edgesRef = useRef<E[]>([]);
+  const nodesRef = useRef<SimNodeBase[]>([]);
   const dragRef = useRef<{ node: SimNodeBase; ox: number; oy: number } | null>(null);
 
-  // Keep a live ref so the rAF render loop always sees the latest radius fn.
-  const radiusFnRef = useRef(getNodeRadius);
-  radiusFnRef.current = getNodeRadius;
-
-  // ---------- physics tick ----------
-
-  const startSimulation = useCallback(() => {
-    const nodes = nodesRef.current;
-    const edges = edgesRef.current;
+  useEffect(() => {
+    const nodes: SimNodeBase[] = graph.nodes.map((n) => ({ ...n }));
+    nodesRef.current = nodes;
+    dragRef.current = null;
     if (nodes.length === 0) return;
 
-    const tick = () => {
-      // Coulomb repulsion between all node pairs
-      for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
-          const a = nodes[i];
-          const b = nodes[j];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-          const force = 800 / (dist * dist);
-          const fx = (dx / dist) * force;
-          const fy = (dy / dist) * force;
-          a.vx -= fx;
-          a.vy -= fy;
-          b.vx += fx;
-          b.vy += fy;
-        }
-      }
-
-      // Hooke spring attraction along edges
-      for (const edge of edges) {
-        const a = nodes.find((n) => n.id === edge.source);
-        const b = nodes.find((n) => n.id === edge.target);
-        if (!a || !b) continue;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const force = (dist - 120) * 0.01;
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
-        a.vx += fx;
-        a.vy += fy;
-        b.vx -= fx;
-        b.vy -= fy;
-      }
-
-      // Center gravity
-      for (const node of nodes) {
-        node.vx += (width / 2 - node.x) * 0.001;
-        node.vy += (height / 2 - node.y) * 0.001;
-      }
-
-      // Apply velocity with damping, clamp to bounds
-      for (const node of nodes) {
-        node.vx *= 0.85;
-        node.vy *= 0.85;
-        node.x += node.vx;
-        node.y += node.vy;
-        node.x = Math.max(DEFAULT_RADIUS, Math.min(width - DEFAULT_RADIUS, node.x));
-        node.y = Math.max(DEFAULT_RADIUS, Math.min(height - DEFAULT_RADIUS, node.y));
-      }
-
-      animRef.current = requestAnimationFrame(tick);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    let raf = 0;
+    const frame = () => {
+      stepSimulation(nodes, graph.edges, width, height);
+      if (svgRef.current) paint(svgRef.current, byId);
+      raf = requestAnimationFrame(frame);
     };
+    raf = requestAnimationFrame(frame);
 
-    animRef.current = requestAnimationFrame(tick);
-  }, [width, height]);
-
-  // ---------- build graph & start sim ----------
-
-  useEffect(() => {
-    const { nodes, edges } = buildGraph();
-    nodesRef.current = nodes;
-    edgesRef.current = edges;
-    if (nodes.length === 0) {
-      setSimReady(true);
-      return;
-    }
-    startSimulation();
-    setSimReady(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-
-  // ---------- SVG render loop ----------
-
-  useEffect(() => {
-    if (!simReady) return;
-    const svg = svgRef.current;
-    if (!svg) return;
-
-    let raf: number;
-    const render = () => {
-      const nodes = nodesRef.current;
-
-      const nodeEls = svg.querySelectorAll<SVGCircleElement>('circle.node');
-      nodeEls.forEach((el) => {
-        const id = el.getAttribute('data-id');
-        const n = nodes.find((x) => x.id === id);
-        if (n) {
-          el.setAttribute('cx', String(n.x));
-          el.setAttribute('cy', String(n.y));
-          el.setAttribute('r', String(radiusFnRef.current(n)));
-        }
-      });
-
-      const labelEls = svg.querySelectorAll<SVGTextElement>('text.label');
-      labelEls.forEach((el) => {
-        const id = el.getAttribute('data-id');
-        const n = nodes.find((x) => x.id === id);
-        if (n) {
-          el.setAttribute('x', String(n.x));
-          el.setAttribute('y', String(n.y + radiusFnRef.current(n) + 14));
-        }
-      });
-
-      const lineEls = svg.querySelectorAll<SVGLineElement>('line.edge');
-      lineEls.forEach((el) => {
-        const src = el.getAttribute('data-source');
-        const tgt = el.getAttribute('data-target');
-        const a = nodes.find((x) => x.id === src);
-        const b = nodes.find((x) => x.id === tgt);
-        if (a && b) {
-          el.setAttribute('x1', String(a.x));
-          el.setAttribute('y1', String(a.y));
-          el.setAttribute('x2', String(b.x));
-          el.setAttribute('y2', String(b.y));
-        }
-      });
-
-      raf = requestAnimationFrame(render);
+    return () => {
+      cancelAnimationFrame(raf);
+      dragRef.current = null;
+      nodesRef.current = [];
     };
-
-    raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
-  }, [simReady]);
-
-  // ---------- cleanup on unmount ----------
-
-  useEffect(() => {
-    return () => cancelAnimationFrame(animRef.current);
-  }, []);
+  }, [graph, width, height]);
 
   // ---------- pointer drag handlers ----------
 
-  const handlePointerDown = useCallback((e: React.PointerEvent, node: SimNodeBase) => {
+  const handlePointerDown = useCallback((e: React.PointerEvent, nodeId: string) => {
     e.preventDefault();
     (e.target as Element).setPointerCapture(e.pointerId);
+    const node = nodesRef.current.find((n) => n.id === nodeId);
     const svg = svgRef.current;
-    if (!svg) return;
+    if (!node || !svg) return;
     const pt = svg.createSVGPoint();
     pt.x = e.clientX;
     pt.y = e.clientY;
@@ -230,13 +122,5 @@ export function useSimulation<N extends SimNodeBase, E extends SimEdgeBase>(
     dragRef.current = null;
   }, []);
 
-  return {
-    svgRef,
-    simReady,
-    nodesRef,
-    edgesRef,
-    handlePointerDown,
-    handlePointerMove,
-    handlePointerUp,
-  };
+  return { svgRef, handlePointerDown, handlePointerMove, handlePointerUp };
 }

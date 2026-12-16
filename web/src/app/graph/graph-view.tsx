@@ -1,42 +1,16 @@
 'use client';
 
-import { useState, useCallback } from 'react';
-import { useSimulation, DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_RADIUS } from './graph-common';
-
-interface ThoughtNode {
-  id: string;
-  raw_text: string;
-  thought_type: string;
-  topics: string[];
-  created_at: string;
-}
-
-interface ContradictionEdge {
-  id: string;
-  thought_a_id: string;
-  thought_b_id: string;
-  reason: string;
-  severity: number;
-  confidence: number;
-  status: string;
-  detected_at: string;
-}
-
-interface SimNode {
-  id: string;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  thought: ThoughtNode;
-  degree: number;
-}
-
-interface SimEdge {
-  source: string;
-  target: string;
-  contradiction: ContradictionEdge;
-}
+import { useState, useCallback, useMemo } from 'react';
+import { useSimulation } from './graph-common';
+import {
+  DEFAULT_WIDTH,
+  DEFAULT_HEIGHT,
+  buildThoughtGraph,
+  type ThoughtNode,
+  type ContradictionEdge,
+  type ThoughtSimNode as SimNode,
+  type ThoughtSimEdge as SimEdge,
+} from './graph-sim';
 
 const TYPE_COLORS: Record<string, string> = {
   decision: '#f59e0b',
@@ -49,7 +23,6 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 export default function GraphView({
-  thoughts,
   contradictions,
   thoughtMap,
 }: {
@@ -60,40 +33,13 @@ export default function GraphView({
   const [selectedNode, setSelectedNode] = useState<ThoughtNode | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<ContradictionEdge | null>(null);
 
-  const sim = useSimulation(
-    () => {
-      const nodeIds = new Set<string>();
-      const degree = new Map<string, number>();
-
-      const simEdges: SimEdge[] = [];
-      for (const c of contradictions) {
-        simEdges.push({ source: c.thought_a_id, target: c.thought_b_id, contradiction: c });
-        nodeIds.add(c.thought_a_id);
-        nodeIds.add(c.thought_b_id);
-        degree.set(c.thought_a_id, (degree.get(c.thought_a_id) ?? 0) + 1);
-        degree.set(c.thought_b_id, (degree.get(c.thought_b_id) ?? 0) + 1);
-      }
-
-      const simNodes: SimNode[] = [];
-      for (const id of nodeIds) {
-        const thought = thoughtMap.get(id);
-        if (!thought) continue;
-        simNodes.push({
-          id,
-          x: DEFAULT_WIDTH / 2 + (Math.random() - 0.5) * 200,
-          y: DEFAULT_HEIGHT / 2 + (Math.random() - 0.5) * 200,
-          vx: 0,
-          vy: 0,
-          thought,
-          degree: degree.get(id) ?? 0,
-        });
-      }
-
-      return { nodes: simNodes, edges: simEdges };
-    },
-    (n) => DEFAULT_RADIUS + (n as SimNode).degree * 2,
-    [thoughts, contradictions, thoughtMap],
+  // `thoughtMap` is derived from `thoughts`, so it stands in for it here.
+  const graph = useMemo(
+    () => buildThoughtGraph(contradictions, thoughtMap),
+    [contradictions, thoughtMap],
   );
+  const { svgRef, handlePointerDown, handlePointerMove, handlePointerUp } = useSimulation(graph);
+  const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph]);
 
   const handleNodeClick = useCallback((node: SimNode) => {
     setSelectedNode(node.thought);
@@ -105,15 +51,7 @@ export default function GraphView({
     setSelectedNode(null);
   }, []);
 
-  if (!sim.simReady) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-[var(--text-secondary)]">
-        Loading graph...
-      </div>
-    );
-  }
-
-  if (sim.nodesRef.current.length === 0) {
+  if (graph.nodes.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center text-[var(--text-secondary)]">
         No contradictions found. Run <code className="text-[var(--text-primary)]">brain audit</code>{' '}
@@ -126,16 +64,16 @@ export default function GraphView({
     <div className="flex gap-4 flex-1 min-h-0">
       <div className="flex-1 bg-[var(--bg-card)] border border-[var(--border)] rounded-xl overflow-hidden">
         <svg
-          ref={sim.svgRef}
+          ref={svgRef}
           viewBox={`0 0 ${DEFAULT_WIDTH} ${DEFAULT_HEIGHT}`}
           className="w-full h-full"
-          onPointerMove={sim.handlePointerMove}
-          onPointerUp={sim.handlePointerUp}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
         >
           {/* Edges */}
-          {sim.edgesRef.current.map((edge) => {
-            const a = sim.nodesRef.current.find((n) => n.id === edge.source);
-            const b = sim.nodesRef.current.find((n) => n.id === edge.target);
+          {graph.edges.map((edge) => {
+            const a = nodeById.get(edge.source);
+            const b = nodeById.get(edge.target);
             if (!a || !b) return null;
             const sw = Math.max(0.5, edge.contradiction.severity * 0.8);
             const op = 0.3 + edge.contradiction.confidence * 0.5;
@@ -159,8 +97,8 @@ export default function GraphView({
             );
           })}
           {/* Nodes */}
-          {sim.nodesRef.current.map((node) => {
-            const r = DEFAULT_RADIUS + node.degree * 2;
+          {graph.nodes.map((node) => {
+            const r = node.r;
             const color = TYPE_COLORS[node.thought.thought_type] ?? TYPE_COLORS.note;
             return (
               <g key={node.id}>
@@ -175,7 +113,7 @@ export default function GraphView({
                   strokeWidth={2}
                   opacity={0.85}
                   style={{ cursor: 'pointer' }}
-                  onPointerDown={(e) => sim.handlePointerDown(e, node)}
+                  onPointerDown={(e) => handlePointerDown(e, node.id)}
                   onClick={() => handleNodeClick(node)}
                 />
                 <text
