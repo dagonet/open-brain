@@ -297,6 +297,7 @@ describe('brain task set', () => {
     vi.resetAllMocks();
     home = mkdtempSync(join(tmpdir(), 'brain-cli-task-set-'));
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     vi.stubEnv('BRAIN_API_URL', BASE);
     vi.stubEnv('BRAIN_API_KEY', '');
     vi.stubEnv('BRAIN_SERVICE_KEY', SERVICE);
