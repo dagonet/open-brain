@@ -37,6 +37,7 @@ describe('api_url handling in loadConfig and commands', () => {
     vi.resetAllMocks();
     home = mkdtempSync(join(tmpdir(), 'brain-cli-url-'));
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     vi.stubEnv('BRAIN_API_URL', '');
     vi.stubEnv('BRAIN_API_KEY', '');
     vi.stubEnv('BRAIN_SERVICE_KEY', SERVICE);

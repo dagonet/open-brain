@@ -46,6 +46,7 @@ describe('service-role commands', () => {
     vi.resetAllMocks();
     home = mkdtempSync(join(tmpdir(), 'brain-cli-test-'));
     vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     vi.stubEnv('BRAIN_SERVICE_KEY', '');
     fetchMock.mockResolvedValue({
       ok: true,
