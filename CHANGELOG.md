@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Dependency updates (lockfiles only; `npm audit` now reports 0 vulnerabilities in mcp-server, cli and web): `cross-spawn` 7.0.6 to 7.1.2 (critical), `ws` 8.21.3 to 8.23.1 (high), `minimatch` 11.0.8 to 11.0.10 (low, dev only), and `next` 16.4.1 to 16.5.0 in web (moderate).
+- Dependency updates (lockfiles only; `npm audit` reports 0 vulnerabilities in mcp-server, cli and web): `vite` 8.3.4 to 8.4.4 (critical, dev server remote code execution, dev only via vitest) in all three packages, and the nested `semver` 6.3.1 to 6.3.2 (moderate, ReDoS) in web.
 
 ### Changed
 
