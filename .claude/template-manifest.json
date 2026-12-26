@@ -6,8 +6,8 @@
     "PROJECT_NAME_LOWER": "ai memory"
   },
   "manifest_version": 4,
-  "template_version": "v7.2.1",
-  "template_commit": "99f5fb8d8b26962064be62cfcdc984b4231e727d",
+  "template_version": "v7.3.0",
+  "template_commit": "bf1409950442e706cf88291a84d3f53e7036e030",
   "requires_server": ">=4.1.0",
   "files": {
     ".claude/project-instructions.md": {
