@@ -2,6 +2,7 @@ import { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { resolveProject } from '../config.js';
 import type { ToolDefinition } from './registry.js';
+import { taskReadError } from './task-ref.js';
 import { compactRow } from './task-shape.js';
 
 export interface TaskListParams {
@@ -16,7 +17,7 @@ export interface TaskListParams {
   sort?: 'created' | 'priority';
 }
 
-const COMPACT_COLUMNS = 'id,title,status,priority,created_at,updated_at,plan:metadata->plan';
+const COMPACT_COLUMNS = 'id,number,title,status,priority,created_at,updated_at,plan:metadata->plan';
 const MS_PER_DAY = 86_400_000;
 
 export async function taskList(supabase: SupabaseClient, params: TaskListParams): Promise<string> {
@@ -72,7 +73,7 @@ export async function taskList(supabase: SupabaseClient, params: TaskListParams)
   const { data, error } = await ordered.limit(limit);
 
   if (error) {
-    return JSON.stringify({ error: error.message });
+    return JSON.stringify({ error: taskReadError(error) });
   }
 
   if (compact === true) {
@@ -87,7 +88,8 @@ export const definition: ToolDefinition = {
   name: 'task_list',
   description:
     'List tasks with optional filters by project, status, and priority. Ordered by creation date descending. Default limit is 50. ' +
-    'Set compact=true for small rows {id, title (100 chars), status, priority, created_at, updated_at, planned, plan_shape} instead of full rows; ' +
+    'Every task has a number, unique across all projects and never reused, written T-12. ' +
+    'Set compact=true for small rows {id, number, title (100 chars), status, priority, created_at, updated_at, planned, plan_shape} instead of full rows; ' +
     "planned is true when metadata.plan = {owner, goal, next_step, done_check} is complete. plan_shape is 'object', 'text' (metadata.plan is plain text, not a plan object), 'none' (absent or null) or 'other'. Extra filters: statuses (list), stale_days (not updated for N days), priority_missing; sort='priority' orders by priority (unset last), then oldest update.",
   schema: {
     project: z

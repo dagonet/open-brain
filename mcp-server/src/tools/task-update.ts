@@ -1,10 +1,11 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { ToolDefinition } from './registry.js';
+import { resolveTaskId, taskIdSchema } from './task-ref.js';
 import { historyLen } from './task-shape.js';
 
 export interface TaskUpdateParams {
-  id: string;
+  id: string | number;
   title?: string;
   description?: string;
   priority?: number;
@@ -15,13 +16,14 @@ export interface TaskUpdateParams {
   note?: string;
   /** Shallow top-level merge into the current metadata; a null value deletes the key. */
   metadata_merge?: Record<string, unknown>;
-  /** 'compact' returns {id, status, priority, updated_at, history_len}. */
+  /** 'compact' returns {id, number, status, priority, updated_at, history_len}. */
   echo?: 'full' | 'compact';
 }
 
 function compactEcho(row: Record<string, unknown>): string {
   return JSON.stringify({
     id: row.id,
+    number: row.number,
     status: row.status,
     priority: row.priority,
     updated_at: row.updated_at,
@@ -52,12 +54,18 @@ export async function taskUpdate(
   supabase: SupabaseClient,
   params: TaskUpdateParams,
 ): Promise<string> {
-  const { id, title, description, priority, linked_thought_ids, metadata, status, note } = params;
+  const { title, description, priority, linked_thought_ids, metadata, status, note } = params;
   const { metadata_merge, echo } = params;
 
   if (metadata !== undefined && metadata_merge !== undefined) {
     return err('Pass either metadata or metadata_merge, not both.');
   }
+
+  const ref = await resolveTaskId(supabase, params.id);
+  if ('error' in ref) {
+    return err(ref.error);
+  }
+  const { id } = ref;
 
   if (title !== undefined && title.trim().length === 0) {
     // Error path only, no write: a missing task still reports 'not found' first.
@@ -100,12 +108,13 @@ export const definition: ToolDefinition = {
   description:
     "Update a task by ID. Supports changing title, description, priority, linked_thought_ids, metadata, and status. When status changes, appends an entry to status_history. Setting status to 'cancelled' also sets deleted_at (soft-delete). " +
     "A note also applies without a status change: it is appended to status_history as a note-only entry (kind 'note') when status is absent or unchanged. " +
+    'Every task has a number, unique across all projects and never reused, written T-12; id takes a UUID, 12 or T-12, not #12. ' +
     'metadata_merge is a SHALLOW top-level merge into the current metadata (null value deletes the key), so to change metadata.plan send the whole plan object {owner, goal, next_step, done_check}; it cannot be combined with metadata. ' +
     "metadata_merge replaces a key whole: if metadata.plan is text (plan_shape 'text' in compact rows), copy that text to `plan_text` in the same metadata_merge call, or it is lost. " +
-    "echo='compact' returns only {id, status, priority, updated_at, history_len}. A call with no field changes, an unchanged status and no note writes nothing and returns the current row (a field patch always writes, even to the same value, and moves updated_at). " +
+    "echo='compact' returns only {id, number, status, priority, updated_at, history_len}. A call with no field changes, an unchanged status and no note writes nothing and returns the current row (a field patch always writes, even to the same value, and moves updated_at). " +
     'Each call is applied atomically on the server (row lock), so concurrent notes, merges and status changes are not lost.',
   schema: {
-    id: z.guid().describe('UUID of the task to update.'),
+    id: taskIdSchema.describe('Task to update: UUID, 12 or T-12.'),
     title: z.string().min(1).optional().describe('New title (non-empty when provided).'),
     description: z.string().optional().describe('New description.'),
     priority: z.number().int().min(1).max(5).optional().describe('New priority 1-5.'),
@@ -133,7 +142,7 @@ export const definition: ToolDefinition = {
     echo: z
       .enum(['full', 'compact'])
       .optional()
-      .describe("'compact' returns {id, status, priority, updated_at, history_len}."),
+      .describe("'compact' returns {id, number, status, priority, updated_at, history_len}."),
   },
   handler: (deps, params) => taskUpdate(deps.supabase, params as unknown as TaskUpdateParams),
 };

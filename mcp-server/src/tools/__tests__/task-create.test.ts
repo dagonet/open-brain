@@ -7,6 +7,7 @@ describe('taskCreate', () => {
     const mock = createMockSupabase();
     mock.resolvesWith({
       id: 'task-uuid',
+      number: 12,
       title: 'Test task',
       description: 'A description',
       priority: 3,
@@ -32,6 +33,7 @@ describe('taskCreate', () => {
     );
 
     expect(result.id).toBe('task-uuid');
+    expect(result.number).toBe(12);
     expect(result.title).toBe('Test task');
     expect(result.status).toBe('open');
 
