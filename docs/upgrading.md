@@ -31,7 +31,7 @@ A new server or CLI on a database without 021 cannot look up a number: `task_get
 
 Backups: a data-only backup taken before 021 has no numbers, so restore it **before** applying 021.
 
-Rolling back: `ALTER TABLE public.tasks DROP COLUMN number;` and run an MCP server and CLI from before this change. Applying 021 again later may number tasks differently from what commits and pull requests already say.
+Rolling back: `ALTER TABLE public.tasks DROP COLUMN number;` and run an MCP server and CLI from before this change. Applying 021 again later may number tasks differently from what commits and pull requests already say. To apply 021 again later, first mark it as not applied: `supabase migration repair --status reverted 021 --remote` (on CLI 2.x `--linked`), then `supabase db push --remote`.
 
 ## Unreleased: egress reduction (migration 020)
 

@@ -18,6 +18,8 @@
 --   ALTER TABLE public.tasks DROP COLUMN number;
 -- Warning: applying 021 again afterwards may number tasks differently from what commits
 -- and pull requests already say.
+-- To apply 021 again later, first mark it as not applied: `supabase migration repair
+-- --status reverted 021 --remote` (on CLI 2.x `--linked`), then `supabase db push --remote`.
 
 DO $$
 BEGIN
