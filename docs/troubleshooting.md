@@ -10,6 +10,7 @@ Symptoms, causes and fixes. Each entry names the document with the details.
 - [A direct REST read with the anon key returns 401 or 42501](#a-direct-rest-read-with-the-anon-key-returns-401-or-42501)
 - [`brain` runs old code after a pull](#brain-runs-old-code-after-a-pull)
 - [`task_update` or `brain task set` says it needs migration 019](#task_update-or-brain-task-set-says-it-needs-migration-019)
+- [Task numbers need database migration 021](#task-numbers-need-database-migration-021)
 - [`supabase link` or `db push` fails with `ProjectRefNotLinkedError` or `AccessTokenRequiredError`](#supabase-link-or-db-push-fails-with-projectrefnotlinkederror-or-accesstokenrequirederror)
 - [The MCP server on Node older than 22](#the-mcp-server-on-node-older-than-22)
 - [The CLI tests and lint need Node 22.13 or newer](#the-cli-tests-and-lint-need-node-2213-or-newer)
@@ -72,6 +73,16 @@ The same applies to the MCP server (`npm run build` in `mcp-server/`, then resta
 ## `task_update` or `brain task set` says it needs migration 019
 
 The message starts `task_update needs database migration 019 (task_apply_update)` (MCP) or `task set needs database migration 019 (task_apply_update)` (CLI). The tool or command is newer than the hosted database: `task_apply_update()` does not exist there yet, and there is no fallback. Apply the migration, then call again:
+
+```bash
+supabase db push --remote
+```
+
+On CLI 2.x use `--linked` instead of `--remote`. Link the checkout first if it is not linked ([how](#supabase-link-or-db-push-fails-with-projectrefnotlinkederror-or-accesstokenrequirederror)). See [`upgrading.md`](upgrading.md).
+
+## Task numbers need database migration 021
+
+The message starts `Task numbers need database migration 021 (tasks.number)`. The MCP server or CLI is newer than the hosted database: `tasks.number` does not exist there yet. It shows up for compact `task_list`, `brain task list` and any call that names a task as `12` or `T-12`; calls by UUID still work. Apply the migration, then call again:
 
 ```bash
 supabase db push --remote

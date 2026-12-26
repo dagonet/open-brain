@@ -11,6 +11,7 @@ import {
   parseTaskSetArgs,
   taskSetEcho,
 } from '../task-set.js';
+import { buildTaskIdPath } from '../task-id.js';
 
 const BASE = 'http://127.0.0.1:54321';
 const SERVICE = 'service-key-secret-value';
@@ -19,6 +20,7 @@ const ID = '11111111-1111-1111-1111-111111111111';
 function row(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: ID,
+    number: 12,
     title: 'Write the thing',
     status: 'in_progress',
     priority: 2,
@@ -63,6 +65,14 @@ describe('parseTaskSetArgs', () => {
     );
   });
 
+  it.each(['12', 'T-12'])('accepts the task number %s and keeps it as typed', (raw) => {
+    expect(parseTaskSetArgs([raw, '--priority', '1'])).toMatchObject({ id: raw, number: 12 });
+  });
+
+  it('gives a UUID no number', () => {
+    expect(parseTaskSetArgs([ID, '--priority', '1'])).not.toHaveProperty('number');
+  });
+
   it.each(['open', 'in_progress', 'blocked', 'done', 'cancelled'])('accepts status %s', (s) => {
     expect(parseTaskSetArgs([ID, '--status', s]).status).toBe(s);
   });
@@ -84,7 +94,14 @@ describe('parseTaskSetArgs', () => {
     ['nothing at all', [], /<id> is required/],
     ['no change flag', [ID], /at least one of --status, --priority or --note/],
     ['only --json', [ID, '--json'], /at least one of --status, --priority or --note/],
-    ['id too short', ['1234', '--priority', '1'], /<id> must be a UUID/],
+    ['id too short', ['1234abcd', '--priority', '1'], /<id> must be a UUID/],
+    ...['#12', 't-12', 'T12', 'T-0', 'T-012', '1234567890'].map(
+      (id): [string, string[], RegExp] => [
+        `typo ${id}`,
+        [id, '--priority', '1'],
+        /<id> must be a UUID .* or a task number \(12 or T-12\)/,
+      ],
+    ),
     [
       'id with non-hex',
       ['zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz', '--priority', '1'],
@@ -154,6 +171,12 @@ describe('parseTaskSetArgs', () => {
   });
 });
 
+describe('buildTaskIdPath', () => {
+  it('reads only a task that is not deleted, in any project', () => {
+    expect(buildTaskIdPath(12)).toBe('tasks?select=id&number=eq.12&deleted_at=is.null');
+  });
+});
+
 describe('buildTaskSetBody', () => {
   const base = { id: ID, json: false };
 
@@ -193,6 +216,7 @@ describe('output helpers', () => {
   it('taskSetEcho is the compact echo', () => {
     expect(taskSetEcho(row() as never)).toEqual({
       id: ID,
+      number: 12,
       status: 'in_progress',
       priority: 2,
       updated_at: '2026-10-17T12:30:00.123456+00:00',
@@ -208,7 +232,7 @@ describe('output helpers', () => {
 
   it('formatTaskSetLine matches the task list line style', () => {
     expect(formatTaskSetLine(row() as never)).toBe(
-      [ID, 'in_progress', '2', '2026-10-17', 'no', 'Write the thing'].join('\t'),
+      ['T-12', ID, 'in_progress', '2', '2026-10-17', 'no', 'Write the thing'].join('\t'),
     );
   });
 
@@ -216,6 +240,7 @@ describe('output helpers', () => {
     const plan = { owner: 'me', goal: 'g', next_step: 'n', done_check: 'd' };
     const line = formatTaskSetLine(row({ priority: null, metadata: { plan } }) as never);
     expect(line.split('\t')).toEqual([
+      'T-12',
       ID,
       'in_progress',
       '',
@@ -228,7 +253,7 @@ describe('output helpers', () => {
   it('formatTaskSetLine tolerates a missing metadata column', () => {
     const r = row();
     delete r.metadata;
-    expect(formatTaskSetLine(r as never).split('\t')[4]).toBe('no');
+    expect(formatTaskSetLine(r as never).split('\t')[5]).toBe('no');
   });
 });
 
@@ -371,7 +396,7 @@ describe('brain task set', () => {
     it('prints one task-list style line', async () => {
       expect(await run(ID, '--status', 'in_progress')).toBe(0);
       expect(stdout).toEqual([
-        [ID, 'in_progress', '2', '2026-10-17', 'no', 'Write the thing'].join('\t'),
+        ['T-12', ID, 'in_progress', '2', '2026-10-17', 'no', 'Write the thing'].join('\t'),
       ]);
     });
 
@@ -381,6 +406,7 @@ describe('brain task set', () => {
       expect(stdout).toHaveLength(1);
       expect(JSON.parse(stdout[0])).toEqual({
         id: ID,
+        number: 12,
         status: 'done',
         priority: 2,
         updated_at: '2026-10-17T12:30:00.123456+00:00',
@@ -391,6 +417,77 @@ describe('brain task set', () => {
     it('never prints the key', async () => {
       await run(ID, '--priority', '3');
       expect(stdout.join('\n') + stderr.join('\n')).not.toContain(SERVICE);
+    });
+  });
+
+  describe('by task number', () => {
+    const reply = (data: unknown, ok = true, status = 200) => ({
+      ok,
+      status,
+      headers: new Headers(),
+      json: async () => data,
+    });
+
+    it('reads the UUID by number, then writes with it', async () => {
+      fetchMock.mockResolvedValueOnce(reply([{ id: ID }])).mockResolvedValueOnce(reply([row()]));
+      expect(await run('T-12', '--status', 'done')).toBe(0);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [[getUrl, getInit], [postUrl, postInit]] = fetchMock.mock.calls;
+      expect(getUrl).toBe(`${BASE}/rest/v1/${buildTaskIdPath(12)}`);
+      expect(getInit.method ?? 'GET').toBe('GET');
+      expect(getInit.headers.Authorization).toBe(`Bearer ${SERVICE}`);
+      expect(postUrl).toBe(`${BASE}/rest/v1/rpc/task_apply_update`);
+      expect(JSON.parse(postInit.body as string).p_id).toBe(ID);
+      expect(stdout[0].startsWith('T-12\t')).toBe(true);
+    });
+
+    it('an unknown number is not found and nothing is written', async () => {
+      respond([]);
+      expect(await run('T-12', '--status', 'done')).toBe(1);
+      expect(stderr.join('\n')).toContain('Task not found: T-12');
+      expect(request().init.method).toBeUndefined();
+      expect(stdout).toEqual([]);
+    });
+
+    it('a task that goes away between the read and the write is named as typed', async () => {
+      fetchMock.mockResolvedValueOnce(reply([{ id: ID }])).mockResolvedValueOnce(reply([]));
+      expect(await run('12', '--status', 'done')).toBe(1);
+      expect(stderr.join('\n')).toContain('Task not found: 12 ');
+    });
+
+    it('a database without migration 021 names it and writes nothing', async () => {
+      respond(
+        { code: '42703', details: null, hint: null, message: 'column tasks.number does not exist' },
+        { ok: false, status: 400 },
+      );
+      expect(await run('T-12', '--note', 'x')).toBe(1);
+      expect(stderr.join('\n')).toMatch(/migration 021/);
+      expect(stderr.join('\n')).not.toContain(SERVICE);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('another error on the read is reported and nothing is written', async () => {
+      respond({ message: 'permission denied' }, { ok: false, status: 401 });
+      expect(await run('T-12', '--note', 'x')).toBe(1);
+      expect(stderr.join('\n')).toMatch(/HTTP 401: permission denied/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a 2xx read that is not a list stops before the write', async () => {
+      respond({ message: 'nope' });
+      expect(await run('T-12', '--note', 'x')).toBe(1);
+      expect(stderr.join('\n')).toMatch(/unexpected response from the server/);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('an update by UUID without migration 021 succeeds with an empty first field', async () => {
+      const r = row();
+      delete r.number;
+      respond([r]);
+      expect(await run(ID, '--note', 'x')).toBe(0);
+      expect(request().url).toContain('/rpc/');
+      expect(stdout[0].split('\t').slice(0, 2)).toEqual(['', ID]);
+      expect(stdout[0]).not.toContain('undefined');
     });
   });
 

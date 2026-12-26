@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Migration 021: `tasks.number`, a short task number the database assigns. It is unique across all projects, rises and is never reused (there can be gaps); existing tasks, soft-deleted ones included, are numbered by `created_at`. Apply it before rebuilding the MCP server and CLI (see `docs/upgrading.md`). Component versions: `mcp-server` 0.11.0, `cli` 1.5.0.
+- The MCP task tools and `brain task list` / `brain task set` return the number (`number` in JSON, `T-12` in `task list` text). `task_get`, `task_update` and `brain task set` accept a UUID, `12` or `T-12` as the id (not `#12`).
 - Migration 020: `tasks_feed_fingerprint()` (an md5 over id and `updated_at` of the tasks `tasks-feed` serves) and `match_thoughts_for_thought(p_thought_id, match_count)` (nearest neighbours of a stored thought, read inside the database), both `SECURITY INVOKER`, `service_role` only. Apply it before deploying (see `docs/upgrading.md`).
 - `tasks-feed` conditional GET: every `200` has a strong `ETag` over the full filtered set, and a matching `If-None-Match` (exact tag, list, `*`, or `W/` weak form) gets `304` with an empty body, before the task list is read. Without migration 020 the tag is a SHA-256 of the body (logged once per call). Contract in `docs/edge-functions.md#tasks-feed`.
 
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The text output of `brain task list` and `brain task set` has a new first column, the task number (`T-12`; empty on a database without migration 021). Scripts that split the line on tabs must shift by one column; `--json` is the stable form for scripts.
 - Graph view (#131): the force-sim no longer builds its graph in an effect or reads refs during render, so the React Compiler lint rules pass without an override. The graph is built purely during render and the simulation clones it into a ref; start positions are deterministic instead of random, so the start layout is the same on every visit as long as the data is unchanged, and the "Loading graph..." state is gone. A view now also follows changed inputs while it is mounted; before, the old nodes stayed on screen and one more physics loop kept running (a latent bug, since nothing in the app refreshes /graph in place today).
 - Lint toolchain: `cli` and `mcp-server` move to ESLint 10 (`eslint` ^10.16.0, `@eslint/js` ^10.0.1, `typescript-eslint` ^8.74.0). `web` stays on ESLint 9 because `eslint-config-next`'s plugins (`eslint-plugin-react`, `-import`, `-jsx-a11y`) do not yet declare ESLint 10 support. ESLint 10 needs Node ^20.19, ^22.13 or >=24 for linting. One dead initial assignment in a `cli` test was removed (new `no-useless-assignment` rule).
 - Lint toolchain: `web` moves to `eslint-config-next` 16 with its native flat config (`FlatCompat` and `@eslint/eslintrc` removed), still on ESLint 9. The new React Compiler rules `react-hooks/refs` and `react-hooks/set-state-in-effect` are enforced as errors everywhere, including the graph view (see #131 above).

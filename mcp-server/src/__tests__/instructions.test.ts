@@ -52,4 +52,9 @@ describe('buildInstructions', () => {
     expect(result).toContain('thoughts_capture');
     expect(result).toContain('thoughts_recent');
   });
+
+  it('the TASKS block shows the task number form', () => {
+    const result = buildInstructions({ wikiEnabled: false, entitiesEnabled: false });
+    expect(result.slice(result.indexOf('TASKS ('))).toContain('T-12');
+  });
 });

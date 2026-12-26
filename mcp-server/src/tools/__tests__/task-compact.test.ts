@@ -26,6 +26,7 @@ const fullPlan = { owner: 'a', goal: 'b', next_step: 'c', done_check: 'd' };
 function row(over: Record<string, unknown> = {}) {
   return {
     id: UUID,
+    number: 12,
     title: 'T',
     status: 'open',
     status_history: [],
@@ -134,6 +135,7 @@ describe('task_list', () => {
     mock.resolvesWith([
       {
         id: 'a',
+        number: 7,
         title: long,
         status: 'open',
         priority: 1,
@@ -145,10 +147,11 @@ describe('task_list', () => {
     ]);
     const out = JSON.parse(await taskList(mock.client, { compact: true }));
     expect(mocks(mock.client).select).toHaveBeenCalledWith(
-      'id,title,status,priority,created_at,updated_at,plan:metadata->plan',
+      'id,number,title,status,priority,created_at,updated_at,plan:metadata->plan',
     );
     expect(out[0]).toEqual({
       id: 'a',
+      number: 7,
       title: '😀'.repeat(100) + '…',
       status: 'open',
       priority: 1,
@@ -236,6 +239,7 @@ describe('task_get', () => {
     const out = JSON.parse(await taskGet(mock.client, { id: UUID, compact: true }));
     expect(Object.keys(out)).toEqual([
       'id',
+      'number',
       'title',
       'status',
       'priority',
@@ -249,6 +253,7 @@ describe('task_get', () => {
     ]);
     expect(out).toEqual({
       id: UUID,
+      number: 12,
       title: 'T',
       status: 'open',
       priority: null,
@@ -408,12 +413,20 @@ describe('task_update', () => {
     const out = JSON.parse(await taskUpdate(client, { id: UUID, status: 'done', echo: 'compact' }));
     expect(out).toEqual({
       id: UUID,
+      number: 12,
       status: 'done',
       priority: 3,
       updated_at: '2026-01-02T00:00:00Z',
       history_len: 2,
     });
-    expect(Object.keys(out)).toEqual(['id', 'status', 'priority', 'updated_at', 'history_len']);
+    expect(Object.keys(out)).toEqual([
+      'id',
+      'number',
+      'status',
+      'priority',
+      'updated_at',
+      'history_len',
+    ]);
   });
 
   it("echo 'full' equals the default answer", async () => {
@@ -493,5 +506,102 @@ describe('task_update', () => {
     expect(updateDef.description).not.toContain('conflict');
     expect(updateDef.description).not.toContain('#115');
     expect(updateDef.description).toContain('atomically');
+  });
+});
+
+describe('task numbers', () => {
+  const NO_COLUMN = { code: '42703', message: 'column tasks.number does not exist' };
+
+  /** A row as a database without migration 021 returns it. */
+  function oldRow(over: Record<string, unknown> = {}) {
+    const old: Record<string, unknown> = row(over);
+    delete old.number;
+    return old;
+  }
+
+  /** from() answers `reads` in order; rpc returns `written`. */
+  function client(reads: unknown[], written: unknown = row()) {
+    const from = createMultiQueryMockSupabase(reads.map((data) => ({ data })));
+    const rpc = vi.fn().mockResolvedValue({ data: [written], error: null });
+    const supabase = { from: from.client.from, rpc } as unknown as SupabaseClient;
+    return { supabase, rpc, from: from.client.from, chains: from.chains };
+  }
+
+  it('compact task_list without the column names migration 021', async () => {
+    const mock = createMockSupabase();
+    mock.resolvesWith(null, NO_COLUMN);
+    const out = JSON.parse(await taskList(mock.client, { compact: true }));
+    expect(out.error).toContain('migration 021');
+    expect(out.error).toContain(NO_COLUMN.message);
+  });
+
+  it('task_get by number reads the number, then the row by UUID', async () => {
+    const data = row();
+    const { supabase, chains } = client([{ id: UUID }, data]);
+    const out = await taskGet(supabase, { id: 'T-12' });
+    expect(out).toBe(JSON.stringify(data));
+    expect(mocks(chains[0]).eq).toHaveBeenCalledExactlyOnceWith('number', 12);
+    expect(mocks(chains[1]).eq).toHaveBeenCalledExactlyOnceWith('id', UUID);
+  });
+
+  it('task_get with an unknown number is not found', async () => {
+    const { supabase, from } = client([null]);
+    expect(JSON.parse(await taskGet(supabase, { id: 99 }))).toEqual({ error: 'not found' });
+    expect(from).toHaveBeenCalledTimes(1);
+  });
+
+  it('task_get by UUID on a row without number returns that row', async () => {
+    const data = oldRow();
+    const { supabase } = client([data]);
+    expect(await taskGet(supabase, { id: UUID })).toBe(JSON.stringify(data));
+  });
+
+  it('task_update by number sends the UUID to the function', async () => {
+    const { supabase, rpc } = client([{ id: UUID }]);
+    await taskUpdate(supabase, { id: 'T-12', note: 'n' });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('task_apply_update', {
+      p_id: UUID,
+      p_patch: {},
+      p_note: 'n',
+    });
+  });
+
+  it('the blank-title read of a numbered update uses the UUID', async () => {
+    const { supabase, rpc, chains } = client([{ id: UUID }, { id: UUID }]);
+    const out = JSON.parse(await taskUpdate(supabase, { id: '12', title: ' ' }));
+    expect(out).toEqual({ error: 'title must be non-empty.' });
+    expect(mocks(chains[1]).eq).toHaveBeenCalledExactlyOnceWith('id', UUID);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('task_update with an unknown (or cancelled) number sends no write', async () => {
+    const { supabase, rpc } = client([null]);
+    const out = JSON.parse(await taskUpdate(supabase, { id: 'T-12', status: 'open' }));
+    expect(out).toEqual({ error: 'not found' });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('metadata with metadata_merge is refused before the number lookup', async () => {
+    const { supabase, rpc, from } = client([{ id: UUID }]);
+    await taskUpdate(supabase, { id: 'T-12', metadata: {}, metadata_merge: {} });
+    expect(from).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(['full', 'compact'] as const)(
+    'a write to a row without number is a success (echo %s)',
+    async (echo) => {
+      const { supabase } = client([], oldRow());
+      const out = JSON.parse(await taskUpdate(supabase, { id: UUID, note: 'n', echo }));
+      expect(out.id).toBe(UUID);
+      expect(out.error).toBeUndefined();
+      expect('number' in out).toBe(false);
+    },
+  );
+
+  it('the tool descriptions name the accepted id forms', () => {
+    for (const def of [getDef, updateDef]) {
+      expect(def.description).toContain('T-12');
+    }
   });
 });

@@ -47,7 +47,8 @@ export async function taskCreate(
 export const definition: ToolDefinition = {
   name: 'task_create',
   description:
-    'Create a new task. Title is required; description, priority, project, linked_thought_ids, and metadata are optional. Falls back to OPEN_BRAIN_DEFAULT_PROJECT env var for project if not provided.',
+    'Create a new task. Title is required; description, priority, project, linked_thought_ids, and metadata are optional. Falls back to OPEN_BRAIN_DEFAULT_PROJECT env var for project if not provided. ' +
+    'The returned task has a number, assigned by the database, unique across all projects and never reused, written T-12.',
   schema: {
     title: z.string().min(1).describe('Task title (required, non-empty).'),
     description: z.string().optional().describe('Optional task description.'),

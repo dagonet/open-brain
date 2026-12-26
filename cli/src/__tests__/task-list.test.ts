@@ -18,6 +18,7 @@ const PLAN = { owner: 'me', goal: 'g', next_step: 'n', done_check: 'd' };
 function row(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: '11111111-1111-1111-1111-111111111111',
+    number: 12,
     title: 'Write the thing',
     status: 'open',
     priority: 2,
@@ -103,7 +104,7 @@ describe('brain task list', () => {
       expect(url.origin + url.pathname).toBe(`${BASE}/rest/v1/tasks`);
       const q = url.searchParams;
       expect(q.get('select')).toBe(
-        'id,title,status,priority,created_at,updated_at,plan:metadata->plan',
+        'id,number,title,status,priority,created_at,updated_at,plan:metadata->plan',
       );
       expect(q.get('deleted_at')).toBe('is.null');
       expect(q.get('order')).toBe('created_at.desc');
@@ -213,6 +214,7 @@ describe('brain task list', () => {
         row({ plan: PLAN }),
         row({
           id: '22222222-2222-2222-2222-222222222222',
+          number: 7,
           status: 'in_progress',
           priority: null,
           title: 'Second',
@@ -221,8 +223,8 @@ describe('brain task list', () => {
       ]);
       await run('list');
       expect(stdout).toEqual([
-        '11111111-1111-1111-1111-111111111111\topen\t2\t2026-10-17\tyes\tWrite the thing',
-        '22222222-2222-2222-2222-222222222222\tin_progress\t\t2026-09-02\tno\tSecond',
+        'T-12\t11111111-1111-1111-1111-111111111111\topen\t2\t2026-10-17\tyes\tWrite the thing',
+        'T-7\t22222222-2222-2222-2222-222222222222\tin_progress\t\t2026-09-02\tno\tSecond',
       ]);
     });
 
@@ -230,11 +232,11 @@ describe('brain task list', () => {
       const long = '😀'.repeat(101);
       respond([row({ title: long }), row({ title: 'a\tb\nc' })]);
       await run('list');
-      const t1 = stdout[0].split('\t')[5];
+      const t1 = stdout[0].split('\t')[6];
       expect(Array.from(t1)).toHaveLength(101);
       expect(t1.endsWith('…')).toBe(true);
-      expect(stdout[1].split('\t')).toHaveLength(6);
-      expect(stdout[1].split('\t')[5]).toBe('a b c');
+      expect(stdout[1].split('\t')).toHaveLength(7);
+      expect(stdout[1].split('\t')[6]).toBe('a b c');
     });
 
     it('prints nothing for no rows', async () => {
@@ -249,6 +251,7 @@ describe('brain task list', () => {
       const parsed = JSON.parse(stdout[0]) as Record<string, unknown>[];
       expect(Object.keys(parsed[0])).toEqual([
         'id',
+        'number',
         'title',
         'status',
         'priority',
@@ -257,6 +260,7 @@ describe('brain task list', () => {
         'planned',
         'plan_shape',
       ]);
+      expect(parsed[0].number).toBe(12);
       expect(parsed[0].planned).toBe(true);
       expect(parsed[0].title).toBe('x'.repeat(100) + '…');
       expect(parsed[1].planned).toBe(false);
@@ -298,7 +302,7 @@ describe('brain task list', () => {
     it('tab-separated output has no plan_shape column', async () => {
       respond([row({ plan: 'text plan' })]);
       await run('list');
-      expect(stdout[0].split('\t')).toHaveLength(6);
+      expect(stdout[0].split('\t')).toHaveLength(7);
     });
 
     it('--json prints [] for no rows', async () => {
@@ -376,6 +380,20 @@ describe('brain task list', () => {
       expect(await run()).toBe(1);
       expect(stderr.join('\n')).toMatch(/unknown task subcommand: \(none\)/);
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('a database without migration 021 names it', async () => {
+      respond(
+        { code: '42703', details: null, hint: null, message: 'column tasks.number does not exist' },
+        { ok: false, status: 400 },
+      );
+      expect(await run('list')).toBe(1);
+      const err = stderr.join('\n');
+      expect(err).toMatch(/migration 021/);
+      expect(err).toMatch(/docs\/upgrading\.md/);
+      expect(err).toContain('column tasks.number does not exist');
+      expect(err).not.toContain(SERVICE);
+      expect(stdout).toEqual([]);
     });
 
     it('--help prints usage with the task list line and sends nothing', async () => {

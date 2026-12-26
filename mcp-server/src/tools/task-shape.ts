@@ -43,6 +43,7 @@ export function planOf(row: Record<string, unknown>): unknown {
 export function compactRow(row: Record<string, unknown>): Record<string, unknown> {
   return {
     id: row.id,
+    number: row.number,
     title: typeof row.title === 'string' ? truncateCodePoints(row.title, TITLE_CHARS) : row.title,
     status: row.status,
     priority: row.priority,

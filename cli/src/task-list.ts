@@ -3,6 +3,7 @@
  * formatting. No I/O here; brain.ts does the fetch. Mirrors mcp-server/src/tools/task-list.ts
  * and task-shape.ts (the CLI package cannot import from the MCP server).
  */
+import { formatTaskNumber } from './task-id.js';
 
 export const TASK_STATUSES = ['open', 'in_progress', 'blocked', 'done'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -14,7 +15,7 @@ const MAX_STALE_DAYS = 36500;
 
 /** Only these columns leave the database; `plan` is metadata->plan, not the whole metadata. */
 export const TASK_LIST_SELECT =
-  'id,title,status,priority,created_at,updated_at,plan:metadata->plan';
+  'id,number,title,status,priority,created_at,updated_at,plan:metadata->plan';
 
 export interface TaskListOptions {
   project?: string;
@@ -32,6 +33,8 @@ export class TaskListUsageError extends Error {}
 
 export interface TaskListRow {
   id: string;
+  /** Absent on a database without migration 021. */
+  number?: number;
   title: string;
   status: string;
   priority: number | null;
@@ -44,6 +47,7 @@ export type PlanShape = 'object' | 'text' | 'none' | 'other';
 
 export interface CompactTask {
   id: string;
+  number?: number;
   title: string;
   status: string;
   priority: number | null;
@@ -206,6 +210,7 @@ export function planShape(plan: unknown): PlanShape {
 export function compactTask(row: TaskListRow): CompactTask {
   return {
     id: row.id,
+    number: row.number,
     title: truncateCodePoints(row.title, TITLE_CHARS),
     status: row.status,
     priority: row.priority,
@@ -216,12 +221,13 @@ export function compactTask(row: TaskListRow): CompactTask {
   };
 }
 
-/** One tab-separated line: id, status, priority, updated date, planned, title. */
+/** One tab-separated line: number (T-12), id, status, priority, updated date, planned, title. */
 export function formatTaskLine(row: TaskListRow): string {
   const t = compactTask(row);
   // A tab or newline inside a title would break one-line-per-task parsing.
   const title = t.title.replace(/[\t\r\n]+/g, ' ');
   return [
+    formatTaskNumber(t.number),
     t.id,
     t.status,
     t.priority === null || t.priority === undefined ? '' : String(t.priority),

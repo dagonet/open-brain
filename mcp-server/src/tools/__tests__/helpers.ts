@@ -7,7 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  */
 export function createMockSupabase() {
   let resolveData: unknown = null;
-  let resolveError: { message: string } | null = null;
+  let resolveError: { message: string; code?: string } | null = null;
   let resolveCount: number | null = null;
 
   const builder: Record<string, unknown> = {};
@@ -44,7 +44,11 @@ export function createMockSupabase() {
   return {
     client: builder as unknown as SupabaseClient,
     /** Set what the next query chain resolves with */
-    resolvesWith(data: unknown, error?: { message: string } | null, count?: number | null) {
+    resolvesWith(
+      data: unknown,
+      error?: { message: string; code?: string } | null,
+      count?: number | null,
+    ) {
       resolveData = data;
       resolveError = error ?? null;
       resolveCount = count ?? null;
@@ -57,14 +61,18 @@ export function createMockSupabase() {
  * Each call to from() returns a separate chain that resolves independently.
  */
 export function createMultiQueryMockSupabase(
-  results: Array<{ data: unknown; error?: { message: string } | null; count?: number | null }>,
+  results: Array<{
+    data: unknown;
+    error?: { message: string; code?: string } | null;
+    count?: number | null;
+  }>,
 ) {
   let callIndex = 0;
   const chains: Array<Record<string, unknown>> = [];
 
   function makeChain(result: {
     data: unknown;
-    error?: { message: string } | null;
+    error?: { message: string; code?: string } | null;
     count?: number | null;
   }) {
     const chain: Record<string, unknown> = {};

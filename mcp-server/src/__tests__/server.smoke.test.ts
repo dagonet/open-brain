@@ -129,4 +129,29 @@ describe('MCP server smoke test (in-memory transport)', () => {
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler.mock.calls[0][1]).toEqual({ days: 7, limit: 3 });
   });
+
+  it.each([12, 'T-12'])('passes task_get id %j through to the handler', async (id) => {
+    const get = allTools.find((t) => t.name === 'task_get');
+    const handler = vi.spyOn(get!, 'handler').mockResolvedValue('ok');
+    const { client } = await connect();
+
+    const result = await client.callTool({ name: 'task_get', arguments: { id } });
+
+    expect(result.isError).toBeFalsy();
+    expect(handler.mock.calls[0][1]).toEqual({ id });
+    handler.mockRestore();
+  });
+
+  it('refuses a mistyped task id before the handler, naming the accepted forms', async () => {
+    const get = allTools.find((t) => t.name === 'task_get');
+    const handler = vi.spyOn(get!, 'handler').mockResolvedValue('ok');
+    const { client } = await connect();
+
+    const result = await client.callTool({ name: 'task_get', arguments: { id: '#12' } });
+
+    expect(result.isError).toBe(true);
+    expect((result.content as Array<{ text: string }>)[0].text).toContain('12 or T-12');
+    expect(handler).not.toHaveBeenCalled();
+    handler.mockRestore();
+  });
 });

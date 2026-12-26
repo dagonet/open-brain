@@ -2,7 +2,7 @@
 
 # The `brain` command
 
-Capture thoughts from a shell, import notes in bulk, export to Obsidian, compile wiki pages, audit contradictions, and list and update tasks. The CLI is TypeScript with zero runtime dependencies (`cli/`, version 1.4.0). It talks to your Supabase project's edge functions and REST API.
+Capture thoughts from a shell, import notes in bulk, export to Obsidian, compile wiki pages, audit contradictions, and list and update tasks. The CLI is TypeScript with zero runtime dependencies (`cli/`, version 1.5.0). It talks to your Supabase project's edge functions and REST API.
 
 ## Install and rebuild
 
@@ -158,13 +158,15 @@ brain task list --json --limit 200                       # compact JSON array
 | `--sort created\|priority` | MCP `sort`. `created` (default): newest first. `priority`: priority 1 first, unset last, then oldest update first. |
 | `--limit <N>` | MCP `limit`. Max rows, default 50. |
 | `--count` | CLI only. Print only the number of matching tasks. |
-| `--json` | CLI only. Print a JSON array of `{id, title, status, priority, created_at, updated_at, planned, plan_shape}` (the rows MCP returns with `compact: true`). `plan_shape` is `object`, `text` (an older plain-text `metadata.plan`; such a task is never `planned`), `none` (no plan) or `other`. The tab-separated output has no `plan_shape` column. |
+| `--json` | CLI only. Print a JSON array of `{id, number, title, status, priority, created_at, updated_at, planned, plan_shape}` (the rows MCP returns with `compact: true`). `plan_shape` is `object`, `text` (an older plain-text `metadata.plan`; such a task is never `planned`), `none` (no plan) or `other`. The tab-separated output has no `plan_shape` column. |
 
 MCP's single `status` and `priority` filters have no CLI flag (use `--status` with one value; there is no priority filter).
 
-Deleted tasks are never listed. Setting a task to `cancelled` soft-deletes it (`task_update` sets `deleted_at`), so cancelled tasks are not listed either and `--status` has no `cancelled` value. Default output is one tab-separated line per task: id, status, priority (empty when unset), updated date (`YYYY-MM-DD`, in UTC), planned (`yes` or `no`) and the title (newlines and tabs become spaces, cut to 100 characters with `…`). No matching tasks print nothing (`[]` with `--json`). A task is planned when `metadata.plan` is an object whose `owner`, `goal`, `next_step` and `done_check` are all non-blank strings.
+Deleted tasks are never listed. Setting a task to `cancelled` soft-deletes it (`task_update` sets `deleted_at`), so cancelled tasks are not listed either and `--status` has no `cancelled` value. Default output is one tab-separated line per task: number (`T-12`), id, status, priority (empty when unset), updated date (`YYYY-MM-DD`, in UTC), planned (`yes` or `no`) and the title (newlines and tabs become spaces, cut to 100 characters with `…`). No matching tasks print nothing (`[]` with `--json`). A task is planned when `metadata.plan` is an object whose `owner`, `goal`, `next_step` and `done_check` are all non-blank strings.
 
 `--count` is one GET with `Prefer: count=exact` and `limit=1`; the number is the total in the response's `Content-Range` header, so it counts every matching row and is not capped by `--limit` (`--limit` and `--sort` are ignored with `--count`, and `--count` wins over `--json`).
+
+Every task has a `number`, unique across all projects and never reused; there can be gaps. It needs migration 021: on a database without it `brain task list` (not `--count`) prints a message starting with `Task numbers need database migration 021 (tasks.number)` and exits 1 (see [`upgrading.md`](upgrading.md)). Scripts should use `--json`; `cut -f1` of the text output yields the number, which `brain task set` accepts.
 
 Bad input (an unknown status, a number out of range, an unknown option) prints a message and exits 1 before any request.
 
@@ -174,6 +176,7 @@ Bad input (an unknown status, a number out of range, an unknown option) prints a
 
 ```bash
 brain task set 3f2b8c1e-9a4d-4c5e-8b7a-1d2e3f4a5b6c --status in_progress
+brain task set T-12 --status in_progress                # by task number; 12 works too
 brain task set 3f2b8c1e-9a4d-4c5e-8b7a-1d2e3f4a5b6c --status done --note "shipped in #120"
 brain task set 3f2b8c1e-9a4d-4c5e-8b7a-1d2e3f4a5b6c --priority 1 --json
 brain task set 3f2b8c1e-9a4d-4c5e-8b7a-1d2e3f4a5b6c --note="--force did not help"   # note that starts with --
@@ -181,11 +184,11 @@ brain task set 3f2b8c1e-9a4d-4c5e-8b7a-1d2e3f4a5b6c --note="--force did not help
 
 | Option | Meaning |
 | ------ | ------- |
-| `<id>` | Required. The task id, any 8-4-4-4-12 hex UUID. The id identifies the row, so there is no `--project`. |
+| `<id>` | Required. A UUID (any 8-4-4-4-12 hex), `12` or `T-12`. Not `#12`: an unquoted `#12` is a shell comment, and a quoted one is rejected. A number costs one extra read (and needs migration 021). The id identifies the row, so there is no `--project`. |
 | `--status <s>` | One of `open`, `in_progress`, `blocked`, `done`, `cancelled`. `task set --status cancelled` also sets `deleted_at` (a soft delete), so the task disappears from `task list`. |
 | `--priority <N>` | An integer from 1 to 5. |
 | `--note <text>` | A non-blank note. |
-| `--json` | Print the compact echo `{id, status, priority, updated_at, history_len}` instead of a line. |
+| `--json` | Print the compact echo `{id, number, status, priority, updated_at, history_len}` instead of a line. |
 
 At least one of `--status`, `--priority` and `--note` is required. Each can be given once; a repeated flag is an error, not last-wins. Both `--flag value` and `--flag=value` work, and the flags and the id may come in any order. There is no way to clear a field (no `priority` null) and no flag for title, description or metadata; use the MCP `task_update` tool for those.
 
@@ -196,7 +199,7 @@ What happens is decided by the database function:
 - A call with no `--priority`, no `--note` and a status the task already has changes nothing: it writes nothing and returns the current row, and `updated_at` does not move.
 - `--priority` always writes, even when the value is the same: it runs the UPDATE and moves `updated_at`. That matters for `task list --stale-days`, which filters on `updated_at`.
 
-Default output is one line in the `task list` format (tab-separated: id, status, priority, updated date, planned, title) for the row as it is now. An id that does not exist, or whose task is deleted or already cancelled, prints `Task not found` and exits 1 (the function returns no row for those; a cancelled task cannot be changed again). A note that starts with `--` must be written `--note=<text>`: in the space form `--note --force` the next word is taken for a flag and the call fails, as in `task list`. A note that is exactly `-h` or `--help` in the space form prints the help instead (the `task` command shows help for `-h` anywhere in its arguments); write `--note=-h`. Scripts that pass arbitrary text should always write `--note="$MSG"`, which covers both cases. Bad input prints a message and exits 1 before any request.
+Default output is one line in the `task list` format (tab-separated: number, id, status, priority, updated date, planned, title; the number is empty on a database without migration 021) for the row as it is now. An id that does not exist, or whose task is deleted or already cancelled, prints `Task not found` and exits 1 (the function returns no row for those; a cancelled task cannot be changed again). A note that starts with `--` must be written `--note=<text>`: in the space form `--note --force` the next word is taken for a flag and the call fails, as in `task list`. A note that is exactly `-h` or `--help` in the space form prints the help instead (the `task` command shows help for `-h` anywhere in its arguments); write `--note=-h`. Scripts that pass arbitrary text should always write `--note="$MSG"`, which covers both cases. Bad input prints a message and exits 1 before any request.
 
 ## Audit contradictions
 

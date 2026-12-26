@@ -16,6 +16,23 @@ Neither package is published to npm; "version" means what `brain --version` and 
 
 > Every hosted `supabase` command on this page (`db push`, `functions deploy`, `secrets set`) acts on the linked project. If this checkout is not linked yet: `supabase login` (once per machine, or set `SUPABASE_ACCESS_TOKEN`), then `supabase link --project-ref <project-ref>`. Details: [`install.md`](install.md#3-deploy-the-database).
 
+## Unreleased: short task numbers (migration 021)
+
+Every task gets a short, permanent number (`T-12`) that the MCP task tools and `brain task` return and accept. Numbers are unique across projects, rise and are never reused; there can be gaps. Do the steps **in this order**:
+
+1. **Update your checkout** (`git pull`).
+2. **Apply migration 021 first:** `supabase db push --remote` (on CLI 2.x `--linked`). This also applies migration 020 if it is still pending; in that case the function deploys in the next section are still needed. It can be re-run, and it numbers the existing tasks by `created_at` without changing `updated_at`.
+3. **Rebuild the MCP server and the CLI on each machine:** `npm ci --prefix mcp-server && npm run build --prefix mcp-server`, then `npm ci --prefix cli && npm run build --prefix cli`. `brain --version` should print `1.5.0`.
+4. **Reconnect** `open-brain` with `/mcp`. Expect `serverInfo.version` `0.11.0`.
+
+Migration 021 itself needs no edge function deploy, and MCP servers and CLIs from before it keep working against the new database. The text output of `brain task list` and `brain task set` has a new first column, so scripts that split on tabs must shift by one.
+
+A new server or CLI on a database without 021 cannot look up a number: `task_get` / `task_update` / `brain task set` with `12` or `T-12`, compact `task_list` and `brain task list` answer with an error that starts `Task numbers need database migration 021 (tasks.number)`. Calls that do not read the column (`task_create`, full rows, anything by UUID) still work, without `number`.
+
+Backups: a data-only backup taken before 021 has no numbers, so restore it **before** applying 021.
+
+Rolling back: `ALTER TABLE public.tasks DROP COLUMN number;` and run an MCP server and CLI from before this change. Applying 021 again later may number tasks differently from what commits and pull requests already say. To apply 021 again later, first mark it as not applied: `supabase migration repair --status reverted 021 --remote` (on CLI 2.x `--linked`), then `supabase db push --remote`.
+
 ## Unreleased: egress reduction (migration 020)
 
 The hosted Free plan allows 5 GB egress a month. This change cuts it three ways: `tasks-feed` answers `304` to a matching `If-None-Match` (a 30 s poller then costs almost nothing), and no code path sends the 1536-dimension `embedding` of a thought to a client any more (MCP `thoughts_recent`, the dashboard list, the `capture-thought` response) or through PostgREST (`detect-contradictions` finds neighbours inside the database). Do the steps **in this order**:
