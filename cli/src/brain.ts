@@ -35,6 +35,7 @@ import {
   type TaskSetOptions,
   type TaskSetRow,
 } from './task-set.js';
+import { MIGRATION_021_MISSING, buildTaskIdPath, isMissingNumberColumn } from './task-id.js';
 
 // Same approach as mcp-server/src/server.ts: ../package.json is cli/package.json
 // from both src/ (tests) and dist/ (installed).
@@ -303,20 +304,22 @@ function printUsage(print: (message: string) => void = console.error): void {
       '  brain task list [--project <name>] [--status open,in_progress,blocked,done]',
       '                  [--stale-days <1-36500>] [--priority-missing] [--sort created|priority]',
       '                  [--limit <n>] [--count] [--json]',
-      '  Default output is one tab-separated line per task: id, status, priority, updated date,',
-      '  planned (yes/no), title. --count prints only the number of matching tasks (ignores',
-      '  --limit and --sort). --json prints an array of {id, title, status, priority,',
+      '  Default output is one tab-separated line per task: number (T-12), id, status, priority,',
+      '  updated date, planned (yes/no), title. --count prints only the number of matching tasks (ignores',
+      '  --limit and --sort). --json prints an array of {id, number, title, status, priority,',
       '  created_at, updated_at, planned, plan_shape}. --project defaults to OPEN_BRAIN_DEFAULT_PROJECT;',
-      '  --limit defaults to 50.',
+      '  --limit defaults to 50. Needs migration 021 for numbers.',
       '',
       'Task set (one write through the database function task_apply_update):',
       '  brain task set <id> [--status open|in_progress|blocked|done|cancelled] [--priority <1-5>]',
       '                      [--note <text>] [--json]',
+      '  <id> is a UUID, 12 or T-12 (not #12: an unquoted # starts a shell comment).',
       '  Give at least one of --status, --priority, --note; each at most once. A status change',
       '  appends a history entry (with the note); a note alone appends a note-only entry;',
       '  cancelled soft-deletes the task. A note that starts with -- must be written --note=<text>.',
-      '  Prints one task line, or with --json {id, status, priority, updated_at, history_len}.',
-      '  Fails with "Task not found" for an unknown, deleted or cancelled id. Needs migration 019.',
+      '  Prints one task line, or with --json {id, number, status, priority, updated_at,',
+      '  history_len}. Fails with "Task not found" for an unknown, deleted or cancelled id.',
+      '  Needs migration 019, and migration 021 for numbers.',
       '',
     ].join('\n'),
   );
@@ -1450,7 +1453,7 @@ export async function taskListCommand(args: string[]): Promise<void> {
     opts.count ? { Prefer: 'count=exact' } : {},
   );
   if (!result.ok) {
-    console.error(`✗ Failed: ${describeFailure(result.status, result.data)}`);
+    console.error(describeTaskReadFailure(result.status, result.data));
     process.exit(1);
   }
 
@@ -1476,9 +1479,43 @@ export async function taskListCommand(args: string[]): Promise<void> {
   for (const row of rows) console.log(formatTaskLine(row));
 }
 
+/** The line for a failed read of the tasks table; names migration 021 when it is the cause. */
+function describeTaskReadFailure(status: number, data: unknown): string {
+  const reason = describeFailure(status, data);
+  return isMissingNumberColumn(data)
+    ? `✗ ${MIGRATION_021_MISSING} (${reason})`
+    : `✗ Failed: ${reason}`;
+}
+
+function taskNotFound(id: string): never {
+  console.error(`✗ Task not found: ${id} (unknown id, or the task is deleted or cancelled)`);
+  process.exit(1);
+}
+
+/** The UUID behind a task number. Exits when it cannot be read, so nothing is written. */
+async function readTaskUuid(
+  restBase: string,
+  apiKey: string,
+  number: number,
+  typed: string,
+): Promise<string> {
+  const result = await getFromPostgrest(restBase, apiKey, buildTaskIdPath(number));
+  if (!result.ok) {
+    console.error(describeTaskReadFailure(result.status, result.data));
+    process.exit(1);
+  }
+  if (!Array.isArray(result.data)) {
+    console.error('✗ Failed: unexpected response from the server (expected a list of tasks)');
+    process.exit(1);
+  }
+  const row = result.data[0] as { id: string } | undefined;
+  return row ? row.id : taskNotFound(typed);
+}
+
 /**
  * `brain task set <id>`: one atomic, row-locked write through the database function
  * task_apply_update (the one MCP task_update uses). All the rules live in the function.
+ * A task number is first turned into the UUID with one read.
  */
 export async function taskSetCommand(args: string[]): Promise<void> {
   let opts: TaskSetOptions;
@@ -1497,11 +1534,16 @@ export async function taskSetCommand(args: string[]): Promise<void> {
     printSetupInstructions();
     process.exit(1);
   }
+  const serviceKey = serviceKeyOrExit(config);
+  const id =
+    opts.number === undefined
+      ? opts.id
+      : await readTaskUuid(config.endpoints.restBase, serviceKey, opts.number, opts.id);
   const result = await postToPostgrestRpc(
     config.endpoints.restBase,
-    serviceKeyOrExit(config),
+    serviceKey,
     'task_apply_update',
-    buildTaskSetBody(opts),
+    buildTaskSetBody({ ...opts, id }),
   );
   if (!result.ok) {
     const reason = describeFailure(result.status, result.data);
@@ -1518,10 +1560,7 @@ export async function taskSetCommand(args: string[]): Promise<void> {
   }
   // The function returns no row for an id that is unknown, soft-deleted or cancelled.
   const row = result.data[0] as TaskSetRow | undefined;
-  if (!row) {
-    console.error(`✗ Task not found: ${opts.id} (unknown id, or the task is deleted or cancelled)`);
-    process.exit(1);
-  }
+  if (!row) taskNotFound(opts.id);
   console.log(opts.json ? JSON.stringify(taskSetEcho(row)) : formatTaskSetLine(row));
 }
 

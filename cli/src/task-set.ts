@@ -4,6 +4,7 @@
  * `task_apply_update` (migration 019), the same one the MCP `task_update` tool calls, so
  * status history, note-only entries, cancel and "nothing changed" all come from there.
  */
+import { parseTaskNumber } from './task-id.js';
 import { formatTaskLine, type TaskListRow } from './task-list.js';
 
 /** Unlike `task list`, `cancelled` is allowed here: it soft-deletes the task. */
@@ -14,7 +15,10 @@ export type TaskSetStatus = (typeof TASK_SET_STATUSES)[number];
 export class TaskSetUsageError extends Error {}
 
 export interface TaskSetOptions {
+  /** As typed: a UUID, 12 or T-12. */
   id: string;
+  /** Set when `id` is a task number; the caller reads the UUID first. */
+  number?: number;
   status?: TaskSetStatus;
   priority?: number;
   note?: string;
@@ -24,6 +28,8 @@ export interface TaskSetOptions {
 /** The columns of the returned `tasks` row that this command reads. */
 export interface TaskSetRow {
   id: string;
+  /** Absent on a database without migration 021. */
+  number?: number;
   title: string;
   status: string;
   priority: number | null;
@@ -35,6 +41,7 @@ export interface TaskSetRow {
 
 export interface TaskSetEcho {
   id: string;
+  number?: number;
   status: string;
   priority: number | null;
   updated_at: string;
@@ -115,9 +122,15 @@ export function parseTaskSetArgs(args: string[]): TaskSetOptions {
   }
 
   if (id === undefined) throw new TaskSetUsageError('<id> is required');
-  if (!GUID.test(id)) throw new TaskSetUsageError('<id> must be a UUID (8-4-4-4-12 hex digits)');
+  const number = parseTaskNumber(id);
+  if (number === null && !GUID.test(id)) {
+    throw new TaskSetUsageError(
+      '<id> must be a UUID (8-4-4-4-12 hex digits) or a task number (12 or T-12)',
+    );
+  }
 
   const opts: TaskSetOptions = { id, json };
+  if (number !== null) opts.number = number;
   const status = seen.get('--status');
   const priority = seen.get('--priority');
   const note = seen.get('--note');
@@ -162,6 +175,7 @@ export function isMissingTaskFunction(data: unknown): boolean {
 export function taskSetEcho(row: TaskSetRow): TaskSetEcho {
   return {
     id: row.id,
+    number: row.number,
     status: row.status,
     priority: row.priority,
     updated_at: row.updated_at,
