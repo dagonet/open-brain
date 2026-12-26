@@ -22,7 +22,7 @@ Per-project numbers, renumbering, a web page, and the `tasks-feed` edge function
 ## How
 - Migration 021 adds `tasks.number`: identity column plus an explicit UNIQUE constraint. Existing rows (soft-deleted included) are numbered by `created_at, id`; the sequence continues after the highest. Works on an empty table. The backfill must not change `updated_at` (`update_tasks_updated_at` trigger).
 - Clients resolve a number to the UUID, then use the existing paths. The `task_apply_update` signature is unchanged; it returns `SETOF tasks`, so its rows gain the column.
-- A tool or CLI running against a database without migration 021 says to apply it (same style as the 019 message in `brain task set`), not a raw column error.
+- Against a database without migration 021, a call that needs the `number` column (number lookup, compact `task_list`, `brain task list`) says to apply it (same style as the 019 message in `brain task set`), not a raw column error. Calls that do not read the column (create, full rows, by UUID) still succeed, without `number`.
 - Old clients keep working against the new database.
 
 ## Rollout
