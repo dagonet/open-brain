@@ -78,7 +78,7 @@ The message starts `task_update needs database migration 019 (task_apply_update)
 supabase db push --remote
 ```
 
-On CLI 2.x use `--linked` instead of `--remote`. Link the checkout first if it is not linked (next entry). See [`upgrading.md`](upgrading.md).
+On CLI 2.x use `--linked` instead of `--remote`. Link the checkout first if it is not linked ([how](#supabase-link-or-db-push-fails-with-projectrefnotlinkederror-or-accesstokenrequirederror)). See [`upgrading.md`](upgrading.md).
 
 ## Task numbers need database migration 021
 

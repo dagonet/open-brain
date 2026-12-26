@@ -171,6 +171,12 @@ describe('parseTaskSetArgs', () => {
   });
 });
 
+describe('buildTaskIdPath', () => {
+  it('reads only a task that is not deleted, in any project', () => {
+    expect(buildTaskIdPath(12)).toBe('tasks?select=id&number=eq.12&deleted_at=is.null');
+  });
+});
+
 describe('buildTaskSetBody', () => {
   const base = { id: ID, json: false };
 
